@@ -27,7 +27,7 @@ Output: data/clean/dataset=rt_prices_hb_houston/month=YYYY-MM/data.parquet, one 
 
 import argparse
 import csv
-import io
+import re
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -42,6 +42,12 @@ DATASET = "rt_prices_hb_houston"
 SETTLEMENT_POINTS = ("HB_HOUSTON",)
 MINUTES = 15
 KEY = ["settlement_point", "delivery_date", "delivery_hour", "delivery_interval", "dst_flag"]
+
+# Intervals ERCOT never published: absent from the archive AND from the API's query endpoint
+# (checked 2026-12-04). All are Thursdays, three at 15:30-15:45 CPT, which suggests a regular
+# system window, but that's my guess, not a documented ERCOT fact. We leave them missing (no
+# made-up values); validation reports them as FLAG and FAILs only on gaps not listed here.
+KNOWN_GAPS_UTC = ["2026-01-08 21:30", "2026-06-04 20:30", "2026-07-09 20:30"]
 
 
 # ---------------------------------------------------------------------- parse
@@ -102,16 +108,24 @@ def next_month(d):
     return date(d.year + d.month // 12, d.month % 12 + 1, 1)
 
 
+def name_date(friendly_name):
+    """The interval-end date in a file name, e.g. SPPHLZNP6905_20261203_2215_csv or
+    SPPHLZNP6905_retry_20260827_1045_csv -> 2026-12-03 / 2026-08-27 (None if absent)."""
+    m = re.search(r"_(\d{8})_\d{4}", friendly_name)
+    return datetime.strptime(m.group(1), "%Y%m%d").date() if m else None
+
+
 def build_month(store, month, manifest=None):
     """Cleaned table for one delivery month ("YYYY-MM") from the stored raw files."""
     manifest = manifest if manifest is not None else store.manifest()
     first, nxt = month_start(month), next_month(month_start(month))
-    # A file is posted shortly after its interval ends, so a delivery month's files were
-    # posted between the 1st of the month and (just after) the 1st of the next.
-    lo, hi = first.isoformat(), (nxt + timedelta(days=2)).isoformat()
     rows = []
     for e in manifest.values():
-        if lo <= e["postDatetime"][:10] <= hi:
+        # Pick files by the date in their name, not the posting date: ERCOT sometimes posts an
+        # interval days later as a "_retry_" file (e.g. 2026-08-27 10:30 came on 2026-09-08).
+        # The file ending at 00:00 belongs to the previous day, hence "<= nxt".
+        d = name_date(e["friendlyName"])
+        if d is None or first <= d <= nxt:
             rows += parse_file(store.read_member(e), e)
     rows = [r for r in rows if first <= r["delivery_date"] < nxt]
     return clean(rows)
@@ -134,8 +148,8 @@ def months_touched(records):
     """Delivery months that newly downloaded files can belong to."""
     out = set()
     for e in records:
-        posted = datetime.fromisoformat(e["postDatetime"][:19])
-        out |= {posted.strftime("%Y-%m"), (posted - timedelta(days=1)).strftime("%Y-%m")}
+        d = name_date(e["friendlyName"]) or datetime.fromisoformat(e["postDatetime"][:10]).date()
+        out |= {d.strftime("%Y-%m"), (d - timedelta(days=1)).strftime("%Y-%m")}
     return {m for m in out if m >= START_DATE.strftime("%Y-%m")}
 
 
@@ -215,7 +229,7 @@ def run(mode, client=None, data_dir=None, do_spot_check=True, log=print):
 
     df = load(data_dir)
     spots = spot_check(client, df) if (do_spot_check and client) else None
-    report = validate.report_rt_prices(df, run_info={
+    report = validate.report_rt_prices(df, known_gaps=KNOWN_GAPS_UTC, run_info={
         "mode": mode, "new_documents": len(new), "months_rebuilt": months}, spot_checks=spots)
     path = validate.write_report(report, DATASET, data_dir)
     log(f"data-quality report: {path}")

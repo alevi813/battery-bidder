@@ -21,8 +21,8 @@ def test_no_duplicates(df):
 
 
 def test_complete_with_dst_days(df):
-    checks = validate.check_complete(df, 15)
-    assert all(c["status"] == "PASS" for c in checks), checks
+    checks = validate.check_complete(df, 15, known_gaps=rt_prices.KNOWN_GAPS_UTC)
+    assert all(c["status"] != "FAIL" for c in checks), checks
     counts = df.groupby("delivery_date").size()
     assert counts[date(2026, 3, 8)] == 92 and counts[date(2026, 11, 1)] == 100
 
@@ -39,6 +39,7 @@ KNOWN = [  # (date, hour, interval, dst_flag, price $/MWh, interval start UTC)
     ("2026-11-01", 2, 4, True, 53.99, "2026-11-01 07:45"),
     ("2026-03-08", 2, 4, False, 31.61, "2026-03-08 07:45"),
     ("2026-03-08", 4, 1, False, 37.42, "2026-03-08 08:00"),
+    ("2026-08-27", 11, 3, False, 21.88, "2026-08-27 15:30"),   # only in a "_retry_" file 12 days later
 ]
 
 

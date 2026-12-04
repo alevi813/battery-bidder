@@ -172,3 +172,20 @@ def test_sync_is_idempotent(tmp_path):
     assert len(store.sync(c, *window, log=lambda *a: None)) == 2
     assert store.sync(c, *window, log=lambda *a: None) == []
     assert c.bulk_calls == [[1, 2]] and set(store.manifest()) == {1, 2}
+
+
+def test_late_retry_file_lands_in_its_delivery_month(tmp_path):
+    retry = (88888, "SPPHLZNP6905_retry_20260615_0030_csv", datetime(2026, 7, 2, 9, 0),
+             "\n".join([HEADER, "06/15/2026,1,2,HB_HOUSTON,HU,77.0,N"]))
+    store = make_store(tmp_path, ["2026-06-15"], extra=[retry])
+    df = rt_prices.build_month(store, "2026-06")
+    assert (df.price == 77.0).any()
+    assert rt_prices.months_touched([{"friendlyName": retry[1], "postDatetime": "2026-07-02T09:00:00"}]) >= {"2026-06"}
+
+
+def test_known_gaps_flag_instead_of_fail(tmp_path):
+    store = make_store(tmp_path, ["2026-06-15", "2026-06-16"])
+    df = rt_prices.build_month(store, "2026-06").drop(index=10)
+    gap = str(rt_prices.build_month(store, "2026-06").interval_start_utc[10].tz_localize(None))
+    checks = validate.check_complete(df, 15, start_date=date(2026, 6, 15), known_gaps=[gap])
+    assert [c["status"] for c in checks] == ["PASS", "FLAG", "PASS"], checks

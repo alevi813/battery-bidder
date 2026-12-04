@@ -32,25 +32,34 @@ def check_unique(df, keys, name="no duplicate intervals"):
                    (f", e.g. {dups[keys].head(3).to_dict('records')}" if len(dups) else ""))
 
 
-def check_complete(df, minutes, start_date=START_DATE):
+def check_complete(df, minutes, start_date=START_DATE, known_gaps=()):
     """No missing intervals between the first expected interval and the latest one we have,
-    and every complete local day has 96 (92 / 100 on DST days) 15-minute intervals."""
+    and every complete local day has 96 (92 / 100 on DST days) 15-minute intervals.
+    known_gaps: interval starts (UTC) that the source never published; reported, not failed."""
     out = []
     first, _ = local_day_bounds_utc(start_date)
     last = df.interval_start_utc.max()
     expected = pd.date_range(first, last, freq=f"{minutes}min", tz=UTC)
     missing = expected.difference(pd.DatetimeIndex(df.interval_start_utc))
-    out.append(_result("no missing intervals", missing.empty,
+    known = pd.DatetimeIndex([pd.Timestamp(t, tz=UTC) for t in known_gaps])
+    unexpected, known_missing = missing.difference(known), missing.intersection(known)
+    out.append(_result("no missing intervals", unexpected.empty,
                        f"{len(expected)} expected from {first:%Y-%m-%d %H:%M}Z to {last:%Y-%m-%d %H:%M}Z, "
-                       f"{len(missing)} missing" + (f": {[str(t) for t in missing[:5]]}" if len(missing) else "")))
+                       f"{len(unexpected)} missing" + (f": {[str(t) for t in unexpected[:5]]}" if len(unexpected) else "")))
+    if len(known_missing):
+        out.append(_result("known source gaps (never published by ERCOT)", False,
+                           f"{len(known_missing)} intervals: {[str(t) for t in known_missing]}", fail_status="FLAG"))
 
     counts = df.groupby("delivery_date").size()
     full_days = counts.index[counts.index < counts.index.max()]       # the last day may be partial
-    bad = {str(d): (int(counts[d]), expected_intervals(d, minutes))
-           for d in full_days if counts[d] != expected_intervals(d, minutes)}
+    known_days = {t.tz_convert("America/Chicago").date() for t in known_missing}
+    expected_n = {d: expected_intervals(d, minutes) - sum(1 for t in known_missing if
+                  (t.tz_convert("America/Chicago").date() == d)) for d in full_days}
+    bad = {str(d): (int(counts[d]), expected_n[d]) for d in full_days if counts[d] != expected_n[d]}
     dst = {str(d): int(counts[d]) for d in full_days if expected_intervals(d, minutes) != 24 * 60 // minutes}
     out.append(_result("intervals per day (96, or 92/100 on DST days)", not bad,
                        f"{len(full_days)} complete days checked; DST days: {dst}" +
+                       (f"; days with known gaps: {sorted(str(d) for d in known_days)}" if known_days else "") +
                        (f"; wrong counts (got, expected): {bad}" if bad else "")))
     return out
 
@@ -78,9 +87,9 @@ def check_publication(df, max_lag=timedelta(hours=1)):
     ]
 
 
-def report_rt_prices(df, run_info=None, spot_checks=None):
+def report_rt_prices(df, run_info=None, spot_checks=None, known_gaps=()):
     checks = [check_unique(df, ["settlement_point", "interval_start_utc"])]
-    checks += check_complete(df, 15)
+    checks += check_complete(df, 15, known_gaps=known_gaps)
     checks.append(check_price_bounds(df))
     checks += check_publication(df)
     reposted = int((df.n_postings > 1).sum())

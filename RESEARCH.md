@@ -43,6 +43,15 @@ Items marked **UNVERIFIED** could not be confirmed from a primary source in this
   - 2026-03-08 (spring forward): hour 3 is skipped. The file named `_0200` (hour 2 interval 4) was
     posted at 03:02 CDT.
 - November 2026 has 2,884 NP6-905-CD files (30 × 96 + 4): one file per interval, no re-postings that month.
+- **Backfill of NP6-905-CD (2025-12-05 to 2026-12-03, 34,937 files, ~340 MB raw):**
+  - **Late "retry" files:** an interval can arrive days later in a file named `..._retry_YYYYMMDD_HHMM_csv`
+    (2026-08-27 10:30 CPT was posted on 2026-09-08). So files must be matched to delivery dates by their
+    *name*, not their posting date, and `published_at` honestly shows the late posting.
+  - **Never published:** 2026-01-08, 2026-06-04 and 2026-07-09, 15:30-15:45 CPT, are missing from
+    both the archive and the query endpoint. All are Thursdays, as is 2026-08-27. A regular Thursday
+    system window is my guess, **UNVERIFIED**. They are left missing, not filled.
+  - Two intervals were posted twice (2026-05-07 17:00 and 2026-10-08 11:30 CPT); the latest is kept.
+  - Prices ranged from -$251.00 (the floor, reached) to $1,170.38. Median publication lag: 2 minutes.
 
 ## 1. Access: recommendation
 
