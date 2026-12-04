@@ -7,8 +7,11 @@ needs two things on every request:
     API Explorer username and password to ERCOT's Azure B2C login. Tokens last one hour
     and cannot be refreshed, so we fetch a new one shortly before the old one expires.
 
-Credentials come from environment variables (never from code or files in the repo):
-  ERCOT_API_SUBSCRIPTION_KEY, ERCOT_API_USERNAME, ERCOT_API_PASSWORD
+Credentials come from the environment (never from code or files in the repo):
+  ERCOT_API_USERNAME, ERCOT_API_PASSWORD   required (sent to the B2C login to get the token)
+  ERCOT_API_SUBSCRIPTION_KEY               optional: if unset, we assume the key header is
+                                           added outside this code, e.g. by a Claude Code
+                                           cloud "network secret" for api.ercot.com
 """
 
 import os
@@ -34,8 +37,7 @@ class ErcotClient:
         self.key = env.get("ERCOT_API_SUBSCRIPTION_KEY")
         self.username = env.get("ERCOT_API_USERNAME")
         self.password = env.get("ERCOT_API_PASSWORD")
-        missing = [n for n, v in [("ERCOT_API_SUBSCRIPTION_KEY", self.key),
-                                  ("ERCOT_API_USERNAME", self.username),
+        missing = [n for n, v in [("ERCOT_API_USERNAME", self.username),
                                   ("ERCOT_API_PASSWORD", self.password)] if not v]
         if missing:
             raise ErcotAuthError(f"missing environment variables: {', '.join(missing)} (see README)")
@@ -77,8 +79,9 @@ class ErcotClient:
         refreshed = False
         for attempt in range(self.max_retries + 1):
             self._wait_turn()
-            headers = {"Ocp-Apim-Subscription-Key": self.key,
-                       "Authorization": f"Bearer {self._id_token()}"}
+            headers = {"Authorization": f"Bearer {self._id_token()}"}
+            if self.key:   # otherwise a network secret supplies it
+                headers["Ocp-Apim-Subscription-Key"] = self.key
             r = self.session.get(url, params=params, headers=headers, timeout=120)
             self.request_count += 1
             if r.status_code == 200:

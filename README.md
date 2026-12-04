@@ -27,6 +27,11 @@ primary key. The client reads three environment variables:
 
 The client exchanges the username and password for a one-hour ID token and renews it as needed.
 
+In a Claude Code cloud environment the key can instead be a **network secret** for host
+`api.ercot.com` with header name `Ocp-Apim-Subscription-Key` (not `Authorization`, which carries
+the hourly token). Then leave `ERCOT_API_SUBSCRIPTION_KEY` unset. Username and password must still
+be environment variables, since they go in the body of the login request.
+
 ## Layout (so far)
 
 - `ercot_data/client.py`: shared HTTP client (auth, rate limiting, retries)

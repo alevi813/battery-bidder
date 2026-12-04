@@ -69,3 +69,10 @@ def test_gives_up_after_max_retries():
     c = ErcotClient(session=s, env=ENV, min_interval=0, max_retries=2)
     with pytest.raises(RuntimeError):
         c.get_json("/x")
+
+
+def test_key_optional_when_supplied_by_network_secret():
+    s = FakeSession([200])
+    env = {k: v for k, v in ENV.items() if k != "ERCOT_API_SUBSCRIPTION_KEY"}
+    ErcotClient(session=s, env=env, min_interval=0).get_json("/x")
+    assert "Ocp-Apim-Subscription-Key" not in s.gets[0][1]
