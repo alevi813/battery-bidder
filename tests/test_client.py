@@ -14,7 +14,9 @@ class FakeSession:
     def __init__(self, statuses):
         self.statuses, self.gets, self.posts = list(statuses), [], 0
 
-    def post(self, url, data=None, timeout=None):
+    def post(self, url, data=None, timeout=None, json=None, params=None, headers=None):
+        if json is not None:                 # an API POST (bulk download), not the token request
+            return self.get(url, params=params, headers=headers, timeout=timeout)
         self.posts += 1
         return NS(status_code=200, json=lambda: {"id_token": f"tok{self.posts}"}, text="")
 
@@ -76,3 +78,20 @@ def test_key_optional_when_supplied_by_network_secret():
     env = {k: v for k, v in ENV.items() if k != "ERCOT_API_SUBSCRIPTION_KEY"}
     ErcotClient(session=s, env=env, min_interval=0).get_json("/x")
     assert "Ocp-Apim-Subscription-Key" not in s.gets[0][1]
+
+
+def test_403_is_retried_as_throttling_then_fails():
+    s = FakeSession([403, 200])
+    ErcotClient(session=s, env=ENV, min_interval=0).get_json("/x")
+    assert len(s.gets) == 2
+    s = FakeSession([403] * 3)
+    with pytest.raises(RuntimeError):
+        ErcotClient(session=s, env=ENV, min_interval=0).get_json("/x")
+    assert len(s.gets) == 3                  # 1 try + 2 throttling retries, then give up
+
+
+def test_bulk_download_posts_doc_ids():
+    s = FakeSession([200])
+    c = ErcotClient(session=s, env=ENV, min_interval=0)
+    assert c.download_bulk("NP6-905-CD", [1, 2]) == b"x"
+    assert s.gets[0][0] == client_mod.API_BASE + "/archive/np6-905-cd/download"

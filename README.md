@@ -27,15 +27,53 @@ primary key. The client reads three environment variables:
 
 The client exchanges the username and password for a one-hour ID token and renews it as needed.
 
-In a Claude Code cloud environment the key can instead be a **network secret** for host
-`api.ercot.com` with header name `Ocp-Apim-Subscription-Key` (not `Authorization`, which carries
-the hourly token). Then leave `ERCOT_API_SUBSCRIPTION_KEY` unset. Username and password must still
-be environment variables, since they go in the body of the login request.
+Use environment variables for all three. (Supplying the key as a Claude Code *network secret*
+instead made every data call fail with HTTP 401, so don't.)
 
-## Layout (so far)
+## Running
 
-- `ercot_data/client.py`: shared HTTP client (auth, rate limiting, retries)
+```bash
+.venv/bin/python -m ercot_data.rt_prices backfill   # dataset 1, everything since 2025-12-05 (safe to re-run)
+.venv/bin/python -m ercot_data.rt_prices update     # daily incremental: only new files
+.venv/bin/python -m ercot_data.rt_prices rebuild    # re-parse stored raw files, no downloads
+.venv/bin/python -m pytest -q                       # includes checks on the built data, if present
+```
+
+Each run ends by writing a data-quality report to `data/reports/<dataset>/` (`latest.md`), and exits
+non-zero if a check FAILs. The API is called at most once per 2.5 s.
+
+Query the tables with DuckDB:
+
+```sql
+SET TimeZone = 'UTC';
+SELECT interval_start_cpt, price, published_at
+FROM read_parquet('data/clean/*/*/*.parquet', hive_partitioning = true)
+WHERE dataset = 'rt_prices_hb_houston' AND month = '2026-11'
+ORDER BY interval_start_utc;
+```
+
+## Data layout
+
+```
+data/raw/<emil-id>/<YYYY-MM>/<docId>.zip           files exactly as ERCOT posted them (one per docId)
+data/raw/<emil-id>/manifest.jsonl                  archive listing of every downloaded file (postDatetime etc.)
+data/clean/dataset=<name>/month=<YYYY-MM>/data.parquet   cleaned tables, partitioned by delivery month
+data/reports/<name>/                               data-quality report per run
+```
+
+`data/` is not committed. Every cleaned row has `interval_start_utc` / `interval_end_utc` (exact),
+`interval_start_cpt` / `interval_end_cpt` (local wall clock), ERCOT's own date/hour/interval/DST
+fields, and `published_at` (UTC, from the archive's postDatetime).
+
+| Dataset | Module | Report | Rows |
+|---|---|---|---|
+| `rt_prices_hb_houston` | `ercot_data/rt_prices.py` | NP6-905-CD | one per 15-min interval |
+
+## Code
+
+- `ercot_data/client.py`: shared HTTP client (auth, rate limiting, retries, bulk download)
+- `ercot_data/archive.py`: raw layer, listing and downloading archive files idempotently, shared by all datasets
 - `ercot_data/timeutil.py`: ERCOT interval-ending CPT times to UTC; the DST convention is documented at the top
-- `tests/`: offline tests
-
-Dataset modules, backfill/update commands and validation are added one dataset at a time.
+- `ercot_data/validate.py`: checks and the data-quality report
+- `ercot_data/rt_prices.py`: dataset 1
+- `tests/`: offline tests, plus `test_data_*.py`, which check the real data once it's built

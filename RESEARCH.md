@@ -1,8 +1,48 @@
 # ERCOT market data: research findings (Step 1)
 
+> **Update 2026-12-04: checked against the live API.** See §0 below. It settles most of the
+> UNVERIFIED items in §1 and §5.
+
 Checked 2026-12-04. Sources: ERCOT data-product (EMIL) pages, ERCOT's Public API OpenAPI spec
 (github.com/ercot/api-specs), the current Nodal Protocols, and the PUCT rule index.
 Items marked **UNVERIFIED** could not be confirmed from a primary source in this session.
+
+## 0. Verified against the live API (2026-12-04)
+
+- **Auth:** both the subscription key and the B2C **id_token** (`Authorization: Bearer`) are needed,
+  and the id_token works. The earlier 401s came from supplying the key as a Claude Code *network
+  secret*; with the key in the env var `ERCOT_API_SUBSCRIPTION_KEY` everything works. Use the env var.
+- **Archive depth:** every product reports `archiveDuration` = 2555 days (7 years). Oldest files:
+  NP6-905-CD, NP4-190-CD, NP4-732-CD, NP6-345-CD 2014-05-01; NP4-737-CD 2016-02-10; NP3-565-CD
+  2017-06-29. **All reach 2025-12-05.** (Note: 7 years is a rolling window, so the archive only
+  goes back that far from today.)
+- **Listing:** `GET /archive/{emil}?postDatetimeFrom=...&postDatetimeTo=...&page=N&size=M`.
+  Max `size` is **1000** (larger values are capped). Sorted by `postDatetime` descending. `_meta` gives
+  `totalRecords` / `totalPages`. Each entry: `docId`, `friendlyName`, `postDatetime`.
+- **`postDatetime` is local CPT with no offset** (e.g. `2026-12-03T22:17:01.000` was listed at
+  04:28 UTC on 12-04). The filter parameters use the same local time.
+- **Download:** one file with `GET /archive/{emil}?download={docId}` (a zip holding one CSV), or
+  **in bulk** with `POST /archive/{emil}/download`, body `{"docIds": [...]}`, which returns a zip of
+  the per-document zips, named `{docId}.cdr.{reportTypeId}....{postYYYYMMDD}.{HHMMSS}.{friendlyName}.zip`.
+  Per product `downloadLimit`: 1000 docIds per request (500 for NP4-190-CD).
+- **Monthly bundles** also exist (`GET /bundle/{emil}`, e.g. `SPPHLZNP6905_2026-10`), up to the
+  last complete month. Not used for now: the archive bulk download is precise and covers the current month too.
+- **Rate limits:** no rate-limit headers are returned. A burst at ~1 request/s got an **HTTP 403 from
+  the Imperva CDN** after ~10 calls; at one request per 2.5 s there were no errors. The client now
+  waits 2.5 s between calls and backs off on 403. **UNVERIFIED:** the official limit (my recollection
+  is 30 requests/minute).
+- **NP6-905-CD file format:** columns `DeliveryDate (MM/DD/YYYY), DeliveryHour (1-24),
+  DeliveryInterval (1-4), SettlementPointName, SettlementPointType, SettlementPointPrice, DSTFlag (Y/N)`;
+  ~1,155 settlement points per file. File `SPPHLZNP6905_20261203_2215` holds hour 23 interval 1
+  (22:00-22:15): the name carries the interval *end*.
+- **DST, verified on real files:**
+  - 2026-11-01 (fall back): hour 2, intervals 1-4, appears twice. The first time with `DSTFlag=N`, the
+    second with **`DSTFlag=Y` = the second (standard-time) occurrence**, as `timeutil.py` assumed.
+    The repeated-hour files are named with an **`_xhr`** suffix (e.g. `..._20261101_0115_xhr`), and
+    their `postDatetime` repeats the same local time, so `_xhr` is what tells the two apart when converting it to UTC.
+  - 2026-03-08 (spring forward): hour 3 is skipped. The file named `_0200` (hour 2 interval 4) was
+    posted at 03:02 CDT.
+- November 2026 has 2,884 NP6-905-CD files (30 × 96 + 4): one file per interval, no re-postings that month.
 
 ## 1. Access: recommendation
 
