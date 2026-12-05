@@ -53,6 +53,15 @@ Items marked **UNVERIFIED** could not be confirmed from a primary source in this
   - Two intervals were posted twice (2026-05-07 17:00 and 2026-10-08 11:30 CPT); the latest is kept.
   - Prices ranged from -$251.00 (the floor, reached) to $1,170.38. Median publication lag: 2 minutes.
 
+## Decisions
+
+- **Load forecast scope (2026-12-05):** keep **all 8 models** (A3, A6, E, E1, E2, E3, M, X) with
+  `InUseFlag`, and the **Coast** weather zone (Houston) plus **SystemTotal**; drop the other 7 zones.
+  About 13.5 M rows / ~155 MB Parquet per year. Raw files are kept, so adding zones later is a rebuild.
+  (Each model forecasts all 8 zones and the total; the in-use forecast is one of the 8 models, not a blend.
+  What the model codes mean is not documented in the API: UNVERIFIED.)
+- **Storage:** run locally; all data in `data/` inside the repo (git-ignored).
+
 ## 1. Access: recommendation
 
 **Use the ERCOT Public API** (`https://api.ercot.com/api/public-reports`), and specifically its

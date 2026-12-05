@@ -4,3 +4,4 @@ pyarrow
 duckdb
 pytest
 matplotlib
+jupyterlab

@@ -26,7 +26,10 @@ from pathlib import Path
 
 from .timeutil import CPT, UTC
 
-DATA_DIR = Path(os.environ.get("BATTERY_DATA_DIR", "data"))
+# Where all data is saved: the "data" folder next to the code (battery-bidder/data), whatever
+# directory you run from. Set BATTERY_DATA_DIR to keep it elsewhere, e.g. an external drive.
+REPO_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.environ.get("BATTERY_DATA_DIR") or REPO_DIR / "data").expanduser()
 START_DATE = date(2025, 12, 5)        # RTC+B go-live: the dataset starts here
 PAGE_SIZE = 1000
 LOCAL_FMT = "%Y-%m-%dT%H:%M:%S"

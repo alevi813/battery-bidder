@@ -30,14 +30,29 @@ The client exchanges the username and password for a one-hour ID token and renew
 Use environment variables for all three. (Supplying the key as a Claude Code *network secret*
 instead made every data call fail with HTTP 401, so don't.)
 
-## Running
+## Running (locally)
+
+All data is saved in `data/` inside the repo (git-ignored, so it is never pushed), wherever you run
+from. Set `BATTERY_DATA_DIR` to keep it somewhere else.
 
 ```bash
-.venv/bin/python -m ercot_data.rt_prices backfill   # dataset 1, everything since 2025-12-05 (safe to re-run)
-.venv/bin/python -m ercot_data.rt_prices update     # daily incremental: only new files
-.venv/bin/python -m ercot_data.rt_prices rebuild    # re-parse stored raw files, no downloads
-.venv/bin/python -m pytest -q                       # includes checks on the built data, if present
+.venv/bin/python -m ercot_data backfill   # first time: everything since 2025-12-05 (~15 min, safe to re-run)
+.venv/bin/python -m ercot_data update     # afterwards, e.g. daily: only new files
+.venv/bin/python -m ercot_data rebuild    # re-parse stored raw files, no downloads
+.venv/bin/python -m pytest -q             # includes checks on the built data, if present
 ```
+
+Size: about 1 GB of raw files plus ~0.15 GB of tables per year once all datasets are built
+(RT prices alone: ~280 MB raw, 2 MB cleaned).
+
+### Exploring
+
+```bash
+.venv/bin/jupyter lab notebooks/explore.ipynb
+```
+
+One week of Houston Hub RT vs DA prices, and the load forecast for one hour across all its vintages.
+Change the parameters at the top and re-run.
 
 Each run ends by writing a data-quality report to `data/reports/<dataset>/` (`latest.md`), and exits
 non-zero if a check FAILs. The API is called at most once per 2.5 s.
@@ -76,4 +91,6 @@ fields, and `published_at` (UTC, from the archive's postDatetime).
 - `ercot_data/timeutil.py`: ERCOT interval-ending CPT times to UTC; the DST convention is documented at the top
 - `ercot_data/validate.py`: checks and the data-quality report
 - `ercot_data/rt_prices.py`: dataset 1
+- `ercot_data/__main__.py`: `python -m ercot_data ...` runs every built dataset
+- `notebooks/explore.ipynb`: exploration notebook
 - `tests/`: offline tests, plus `test_data_*.py`, which check the real data once it's built
