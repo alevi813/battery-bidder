@@ -86,3 +86,12 @@ def test_missing_actual_fails_unless_known(tmp_path):
     assert [c["status"] for c in SOLAR.check_actuals(df, start_date=date(2026, 6, 13))] == ["FAIL"]
     known = RenewableReport("X", "x", "/x", "x", known_actual_gaps=[str(hole.tz_localize(None))])
     assert [c["status"] for c in known.check_actuals(df, start_date=date(2026, 6, 13))] == ["PASS", "FLAG"]
+
+
+def test_solar_spring_forward_label_is_fixed():
+    from ercot_data.wind_solar import fix_spring_forward_label
+    meta = pd.DataFrame({"delivery_date": [date(2026, 3, 8)] * 3 + [date(2026, 3, 9)],
+                         "delivery_hour": [1, 3, 4, 3]})
+    assert fix_spring_forward_label(meta).delivery_hour.tolist() == [1, 2, 4, 3]   # only on the DST day
+    wind_style = pd.DataFrame({"delivery_date": [date(2026, 3, 8)] * 3, "delivery_hour": [1, 2, 4]})
+    assert fix_spring_forward_label(wind_style).delivery_hour.tolist() == [1, 2, 4]

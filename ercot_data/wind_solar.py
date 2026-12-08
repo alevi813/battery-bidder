@@ -31,6 +31,18 @@ from .dataset import add_interval_times
 from .timeutil import expected_intervals, interval_bounds, parse_date
 
 
+def fix_spring_forward_label(meta):
+    """On the spring-forward day the solar report labels the hour 01:00-02:00 CST as hour ending
+    03 (its wall-clock end, 03:00 CDT) instead of ERCOT's usual 02. Its files list hours 01, 03,
+    04 ... while the wind and load reports list 01, 02, 04 ... (checked on 2026-03-08: 23 hours
+    either way). Relabel it 02 so the time conversion matches every other dataset."""
+    for d in {d for d in meta.delivery_date if expected_intervals(d, 60) == 23}:
+        hrs = set(meta.loc[meta.delivery_date == d, "delivery_hour"])
+        if 3 in hrs and 2 not in hrs:
+            meta.loc[(meta.delivery_date == d) & (meta.delivery_hour == 3), "delivery_hour"] = 2
+    return meta
+
+
 class RenewableReport:
     """One of the two reports. Has the attributes and functions dataset.run expects."""
     LEAD_DAYS = 1           # vintages posted on 2025-12-04 too, so 12-05 decisions have a forecast
@@ -55,7 +67,7 @@ class RenewableReport:
             "delivery_hour": raw.HOUR_ENDING.str.split(":").str[0].astype(int),   # "09" or 9
             "dst_flag": raw.DSTFlag.str.strip().str.upper() == "Y",
         })
-        return pd.concat([meta, values], axis=1)
+        return pd.concat([fix_spring_forward_label(meta), values], axis=1)
 
     def clean(self, frames):
         if not frames:
@@ -110,9 +122,13 @@ class RenewableReport:
                                     (f", e.g. {odd.n.head(5).tolist()}" if len(odd) else ""), fail_status="FLAG"))
         return out
 
-    def check_values(self, src, data_dir=None):
+    def value_columns(self, src=None, data_dir=None):
+        """The MW columns, in the report's own order (the same order as the API's query endpoint)."""
         cols = self._sql(src, "select * from t limit 0", data_dir).columns
-        value_cols = [c for c in cols if c.startswith(("system_wide", "gen_", "cop_", "stwpf", "wgrpp", "stppf", "pvgrpp"))]
+        return [c for c in cols if c.startswith(("system_wide", "gen_", "cop_", "stwpf", "wgrpp", "stppf", "pvgrpp"))]
+
+    def check_values(self, src, data_dir=None):
+        value_cols = self.value_columns(src, data_dir)
         neg = " or ".join(f"{c} < -1" for c in value_cols)   # tiny negatives (station use) are normal
         r = self._sql(src, f"select count(*) filter (where {neg}) as bad, min(system_wide_gen) as g0, "
                            f"max(system_wide_gen) as g1 from t", data_dir).iloc[0]
@@ -138,13 +154,16 @@ class RenewableReport:
                                         f"{len(known)} hours: {[str(t) for t in known]}", fail_status="FLAG"))
         return out
 
-    def spot_check(self, client, src=None, data_dir=None, n=4):
+    def spot_check(self, client, src=None, data_dir=None):
         """Compare a few full rows (all value columns) with the API's query endpoint."""
-        picks = self._sql(src, f"""
-            select published_at, delivery_date, delivery_hour, dst_flag from t
-            where delivery_date in ('2025-12-05', '2026-03-08', '2026-11-01')
-               or published_at = (select max(published_at) from t)
-            using sample {n} rows (reservoir, 42)""", data_dir)
+        # One row each: the first day, both DST days (the repeated hour on fall-back day), and an
+        # actual value from the latest posting. hash() makes the choice arbitrary but repeatable.
+        where = ["delivery_date = '2025-12-05'", "delivery_date = '2026-03-08'",
+                 "delivery_date = '2026-11-01' and dst_flag",
+                 "published_at = (select max(published_at) from t) and system_wide_gen is not null"]
+        picks = pd.concat([self._sql(src, f"""select published_at, delivery_date, delivery_hour, dst_flag from t
+                                             where {w} order by hash(published_at, delivery_hour) limit 1""", data_dir)
+                           for w in where], ignore_index=True)
         results = []
         for p, d, h, f in picks.itertuples(index=False):
             p = pd.Timestamp(p).tz_convert("UTC")
@@ -154,8 +173,7 @@ class RenewableReport:
                 "postedDatetimeTo": (local + pd.Timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%S"),
                 "deliveryDateFrom": str(d)[:10], "deliveryDateTo": str(d)[:10], "hourEndingFrom": h, "hourEndingTo": h})
             api = [r[3:-1] for r in j.get("data", []) if bool(r[-1]) == bool(f)]
-            ours = self._sql(src, f"""select * exclude (published_at, doc_id, delivery_date, delivery_hour, dst_flag,
-                                      interval_start_utc, interval_end_utc, interval_start_cpt, interval_end_cpt, hours_ahead)
+            ours = self._sql(src, f"""select {", ".join(self.value_columns(src, data_dir))}
                                       from t where published_at = '{p}' and delivery_date = '{str(d)[:10]}'
                                       and delivery_hour = {h} and dst_flag = {bool(f)}""", data_dir)
             ok = len(api) == 1 and len(ours) == 1 and all(
@@ -180,4 +198,5 @@ class RenewableReport:
 
 WIND = RenewableReport("NP4-732-CD", "wind_forecast", "/np4-732-cd/wpp_hrly_avrg_actl_fcast", "wind",
                        known_actual_gaps=["2026-03-08 07:00", "2026-04-03 13:00"])
-SOLAR = RenewableReport("NP4-737-CD", "solar_forecast", "/np4-737-cd/spp_hrly_avrg_actl_fcast", "solar")
+SOLAR = RenewableReport("NP4-737-CD", "solar_forecast", "/np4-737-cd/spp_hrly_avrg_actl_fcast", "solar",
+                        known_actual_gaps=["2026-04-03 13:00"])

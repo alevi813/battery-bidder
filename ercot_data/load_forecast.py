@@ -167,10 +167,10 @@ def check_coverage(src, start_date=START_DATE, data_dir=None):
                             (f": {[str(t) for t in missing[:5]]}" if len(missing) else ""))
 
 
-SPOT_HOURS = [("2025-12-05T00:30:00", "2025-12-05", "18:00", False),
-              ("2026-03-07T12:30:00", "2026-03-08", "04:00", False),   # target on the spring-forward day
-              ("2026-10-31T12:30:00", "2026-11-01", "02:00", True),    # the repeated hour
-              ("2026-12-01T09:30:00", "2026-12-02", "18:00", False)]
+SPOT_HOURS = [("2025-12-05T00:30:00", "2025-12-05", 18, False),
+              ("2026-03-07T12:30:00", "2026-03-08", 4, False),   # target on the spring-forward day
+              ("2026-10-31T12:30:00", "2026-11-01", 2, True),    # the repeated hour
+              ("2026-12-01T09:30:00", "2026-12-02", 18, False)]
 
 
 def spot_check(client, df=None, picks=None, data_dir=None):
@@ -178,11 +178,11 @@ def spot_check(client, df=None, picks=None, data_dir=None):
     for posted, d, he, dst in picks or SPOT_HOURS:
         j = client.get_json("/np3-565-cd/lf_by_model_weather_zone", {
             "postedDatetimeFrom": posted, "postedDatetimeTo": posted,
-            "deliveryDateFrom": d, "deliveryDateTo": d, "hourEnding": he})
+            "deliveryDateFrom": d, "deliveryDateTo": d, "hourEnding": f"{he}:00"})   # unpadded, like the CSV
         api = {r[12]: (r[3], r[11], bool(r[13])) for r in j.get("data", []) if bool(r[14]) == dst}
         pub = pd.Timestamp(posted).tz_localize("America/Chicago").tz_convert("UTC")
         sel = _sql(df, f"""select * from t where published_at = '{pub}' and delivery_date = '{parse_date(d)}'
-                           and delivery_hour = {int(he[:2])} and dst_flag = {dst}""", data_dir)
+                           and delivery_hour = {he} and dst_flag = {dst}""", data_dir)
         ours = {m: (c, t, u) for m, c, t, u in sel[["model", "coast_mw", "system_total_mw", "in_use"]].itertuples(index=False)}
         ok = bool(api) and api.keys() == ours.keys() and all(
             abs(api[m][0] - ours[m][0]) < 0.01 and abs(api[m][1] - ours[m][1]) < 0.01 and api[m][2] == ours[m][2] for m in api)

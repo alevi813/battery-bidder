@@ -53,12 +53,36 @@ Items marked **UNVERIFIED** could not be confirmed from a primary source in this
   - Two intervals were posted twice (2026-05-07 17:00 and 2026-10-08 11:30 CPT); the latest is kept.
   - Prices ranged from -$251.00 (the floor, reached) to $1,170.38. Median publication lag: 2 minutes.
 
+- **Datasets 2-5 (backfilled 2026-12-08), verified on the real files:**
+  - **DA prices (NP4-190-CD):** one file per day, posted 12:32 CPT on day D-1 (latest 16:11),
+    always named `DAMSPNP4190_csv` (no date: the delivery date comes from the contents). Hours as
+    `"01:00"`; price with a leading space. 23 / 25 hours on the DST days, matching the query endpoint.
+    **No second file for the 2026-11-19 correction** announced in Market Notice M-C111926-01:
+    exactly one file per day, so ERCOT may correct a file in place (then `published_at` would be the
+    original posting time). UNVERIFIED how corrections appear.
+  - **Load forecast (NP3-565-CD):** `InUseFlag` is set **per target hour**, not per posting: one
+    posting can mark X in use for the next 3 days and E or M further out (59 of 216 postings
+    checked). Exactly one in-use model per (posting, hour) throughout. Three postings missing on
+    2026-03-06. Model A3 forecast exactly 25,000 MW for Coast for one hour (2026-07-22 16:00) in 12
+    consecutive postings: probably a cap in that model; it was not in use.
+  - **Wind (NP4-732-CD):** five hourly postings missing, three on the same Thursday afternoons as
+    the RT price gaps (2026-01-08, 06-04, 08-27) and 01-28, 08-06: probably ERCOT-side outages.
+    22 postings are truncated (74-192 rows instead of 216). Actual output never published for
+    2026-03-08 01:00 CST and 2026-04-03 08:00 CDT.
+  - **Solar (NP4-737-CD) labels the spring-forward hour differently:** on 2026-03-08 its files list
+    hours 01, **03**, 04 ... where wind and load list 01, **02**, 04 ... (23 hours either way). It
+    names 01:00-02:00 CST by its wall-clock end (03:00 CDT). Relabelled to 02 when parsing. Same
+    five missing postings as wind; actual output never published for 2026-04-03 08:00 CDT (as for wind).
+  - **Actual load (NP6-345-CD):** posted 05:50 CPT the next day; zones sum to the total (within
+    0.03 MW); 23 / 25 hours on the DST days. Load ranged 39.7-91.1 GW.
+
 ## Decisions
 
 - **Load forecast scope (2026-12-05):** keep **all 8 models** (A3, A6, E, E1, E2, E3, M, X) with
   `InUseFlag`, and the **Coast** weather zone (Houston) plus **SystemTotal**; drop the other 7 zones.
   About 13.5 M rows / ~155 MB Parquet per year. Raw files are kept, so adding zones later is a rebuild.
-  (Each model forecasts all 8 zones and the total; the in-use forecast is one of the 8 models, not a blend.
+  (Each model forecasts all 8 zones and the total; the in-use forecast is one of the 8 models, not a
+  blend, chosen per target hour.
   What the model codes mean is not documented in the API: UNVERIFIED.)
 - **Storage:** run locally; all data in `data/` inside the repo (git-ignored).
 
