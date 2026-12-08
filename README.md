@@ -36,14 +36,36 @@ All data is saved in `data/` inside the repo (git-ignored, so it is never pushed
 from. Set `BATTERY_DATA_DIR` to keep it somewhere else.
 
 ```bash
-.venv/bin/python -m ercot_data backfill   # first time: everything since 2025-12-05 (~15 min, safe to re-run)
+.venv/bin/python -m ercot_data backfill   # first time: everything since 2025-12-05 (~1 h, ~1.1 GB; safe to re-run)
 .venv/bin/python -m ercot_data update     # afterwards, e.g. daily: only new files
 .venv/bin/python -m ercot_data rebuild    # re-parse stored raw files, no downloads
+.venv/bin/python -m ercot_data update --only da_prices   # one dataset
 .venv/bin/python -m pytest -q             # includes checks on the built data, if present
 ```
 
-Size: about 1 GB of raw files plus ~0.15 GB of tables per year once all datasets are built
-(RT prices alone: ~280 MB raw, 2 MB cleaned).
+Each run ends by writing a data-quality report per dataset to `data/reports/<dataset>/latest.md`
+(PASS / FLAG = worth a look / FAIL), and exits non-zero if any check FAILs. The API is called at
+most once per 2.5 s; an interrupted run can simply be re-run.
+
+## Datasets
+
+| Dataset (`--only` name) | Report | Rows | Partitioned by | Size / year |
+|---|---|---|---|---|
+| `rt_prices_hb_houston` (`rt_prices`) | NP6-905-CD | one per 15-min interval | delivery month | 2 MB |
+| `da_prices_hb_houston` (`da_prices`) | NP4-190-CD | one per hour | delivery month | < 1 MB |
+| `load_forecast` (`load_forecast`) | NP3-565-CD | vintage × model × target hour (8 models; Coast + system total) | posting month | ~155 MB |
+| `wind_forecast` (`wind`) | NP4-732-CD | vintage × target hour (48 h back, 7 days ahead) | posting month | ~85 MB |
+| `solar_forecast` (`solar`) | NP4-737-CD | vintage × target hour | posting month | small |
+| `actual_load` (`actual_load`) | NP6-345-CD | one per hour (8 weather zones + total) | delivery month | < 1 MB |
+
+Every row has `interval_start_utc` / `interval_end_utc` (exact), `interval_start_cpt` /
+`interval_end_cpt` (local wall clock; on the fall-back day `dst_flag` tells the two 01:00s apart),
+ERCOT's own date/hour/DST fields, and `published_at` (UTC, when ERCOT posted the file). Forecast
+tables also have `hours_ahead` (target-hour end minus `published_at`; **<= 0 means the hour had
+already ended, so it isn't a forecast**). Each module's docstring explains its columns.
+
+Actual wind/solar output per hour comes from the forecast tables (the latest posted `system_wide_gen`):
+`WIND.actuals()` / `SOLAR.actuals()` in `ercot_data/wind_solar.py`.
 
 ### Exploring
 
@@ -51,46 +73,43 @@ Size: about 1 GB of raw files plus ~0.15 GB of tables per year once all datasets
 .venv/bin/jupyter lab notebooks/explore.ipynb
 ```
 
-One week of Houston Hub RT vs DA prices, and the load forecast for one hour across all its vintages.
-Change the parameters at the top and re-run.
+RT vs DA prices for a week, the load forecast for one hour across all its vintages, and what a
+day-ahead bidder knew (load, wind, solar forecasts) vs what happened. Change the parameters at the top.
 
-Each run ends by writing a data-quality report to `data/reports/<dataset>/` (`latest.md`), and exits
-non-zero if a check FAILs. The API is called at most once per 2.5 s.
+In Python, each module has `load(where=...)`:
 
-Query the tables with DuckDB:
+```python
+from ercot_data import load_forecast
+lf = load_forecast.load(where="in_use and interval_start_cpt = '2026-12-02 17:00' and hours_ahead > 0")
+```
+
+Or with DuckDB directly:
 
 ```sql
 SET TimeZone = 'UTC';
 SELECT interval_start_cpt, price, published_at
-FROM read_parquet('data/clean/*/*/*.parquet', hive_partitioning = true)
-WHERE dataset = 'rt_prices_hb_houston' AND month = '2026-11'
+FROM read_parquet('data/clean/dataset=rt_prices_hb_houston/*/*.parquet', hive_partitioning = true)
+WHERE month = '2026-11'
 ORDER BY interval_start_utc;
 ```
 
 ## Data layout
 
 ```
-data/raw/<emil-id>/<YYYY-MM>/<docId>.zip           files exactly as ERCOT posted them (one per docId)
-data/raw/<emil-id>/manifest.jsonl                  archive listing of every downloaded file (postDatetime etc.)
-data/clean/dataset=<name>/month=<YYYY-MM>/data.parquet   cleaned tables, partitioned by delivery month
-data/reports/<name>/                               data-quality report per run
+data/raw/<emil-id>/<YYYY-MM>/<docId>.zip                 files exactly as ERCOT posted them (one per docId)
+data/raw/<emil-id>/manifest.jsonl                        archive listing of every downloaded file (postDatetime etc.)
+data/clean/dataset=<name>/month=<YYYY-MM>/data.parquet   cleaned tables
+data/reports/<name>/                                     data-quality report per run
 ```
-
-`data/` is not committed. Every cleaned row has `interval_start_utc` / `interval_end_utc` (exact),
-`interval_start_cpt` / `interval_end_cpt` (local wall clock), ERCOT's own date/hour/interval/DST
-fields, and `published_at` (UTC, from the archive's postDatetime).
-
-| Dataset | Module | Report | Rows |
-|---|---|---|---|
-| `rt_prices_hb_houston` | `ercot_data/rt_prices.py` | NP6-905-CD | one per 15-min interval |
 
 ## Code
 
 - `ercot_data/client.py`: shared HTTP client (auth, rate limiting, retries, bulk download)
-- `ercot_data/archive.py`: raw layer, listing and downloading archive files idempotently, shared by all datasets
+- `ercot_data/archive.py`: raw layer, listing and downloading archive files idempotently
+- `ercot_data/dataset.py`: what every dataset shares (partitions, loading, time columns, the run steps)
 - `ercot_data/timeutil.py`: ERCOT interval-ending CPT times to UTC; the DST convention is documented at the top
 - `ercot_data/validate.py`: checks and the data-quality report
-- `ercot_data/rt_prices.py`: dataset 1
-- `ercot_data/__main__.py`: `python -m ercot_data ...` runs every built dataset
+- `ercot_data/rt_prices.py`, `da_prices.py`, `load_forecast.py`, `wind_solar.py`, `actual_load.py`: one module per dataset
+- `ercot_data/__main__.py`: `python -m ercot_data ...` runs every dataset
 - `notebooks/explore.ipynb`: exploration notebook
 - `tests/`: offline tests, plus `test_data_*.py`, which check the real data once it's built

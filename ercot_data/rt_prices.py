@@ -29,13 +29,14 @@ import argparse
 import csv
 import re
 import sys
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from datetime import datetime, timedelta
 
 import pandas as pd
 
-from .archive import DATA_DIR, START_DATE, RawStore, sync_window
-from .timeutil import CPT, interval_bounds, parse_date
+from . import dataset
+from .archive import START_DATE
+from .dataset import add_interval_times, month_start, next_month
+from .timeutil import parse_date
 
 EMIL_ID = "NP6-905-CD"
 DATASET = "rt_prices_hb_houston"
@@ -79,12 +80,7 @@ def clean(rows):
     df = pd.DataFrame(rows)
     if df.empty:
         return df
-    bounds = [interval_bounds(d, h, i, minutes=MINUTES, dst_flag=f) for d, h, i, f in
-              zip(df.delivery_date, df.delivery_hour, df.delivery_interval, df.dst_flag)]
-    df["interval_start_utc"] = pd.to_datetime([b[0] for b in bounds], utc=True)
-    df["interval_end_utc"] = pd.to_datetime([b[1] for b in bounds], utc=True)
-    df["interval_start_cpt"] = df.interval_start_utc.dt.tz_convert(CPT).dt.tz_localize(None)
-    df["interval_end_cpt"] = df.interval_end_utc.dt.tz_convert(CPT).dt.tz_localize(None)
+    df = add_interval_times(df, MINUTES, interval_col="delivery_interval")
     df["published_at"] = pd.to_datetime(df.published_at, utc=True)
 
     # Re-postings (corrections): keep the most recently published row, but count them.
@@ -100,14 +96,6 @@ def clean(rows):
 
 
 # ---------------------------------------------------------------------- build monthly partitions
-def month_start(m):
-    return date(int(m[:4]), int(m[5:7]), 1)
-
-
-def next_month(d):
-    return date(d.year + d.month // 12, d.month % 12 + 1, 1)
-
-
 def name_date(friendly_name):
     """The interval-end date in a file name, e.g. SPPHLZNP6905_20261203_2215_csv or
     SPPHLZNP6905_retry_20260827_1045_csv -> 2026-12-03 / 2026-08-27 (None if absent)."""
@@ -131,20 +119,7 @@ def build_month(store, month, manifest=None):
     return clean(rows)
 
 
-def partition_path(month, data_dir=None):
-    return Path(data_dir or DATA_DIR) / "clean" / f"dataset={DATASET}" / f"month={month}" / "data.parquet"
-
-
-def write_month(df, month, data_dir=None):
-    path = partition_path(month, data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    df.to_parquet(tmp, index=False)
-    tmp.replace(path)
-    return path
-
-
-def months_touched(records):
+def months_touched(records, store=None):
     """Delivery months that newly downloaded files can belong to."""
     out = set()
     for e in records:
@@ -153,27 +128,17 @@ def months_touched(records):
     return {m for m in out if m >= START_DATE.strftime("%Y-%m")}
 
 
-def all_months(today=None):
-    today = today or datetime.now(CPT).date()
-    out, d = [], START_DATE.replace(day=1)
-    while d <= today:
-        out.append(d.strftime("%Y-%m"))
-        d = next_month(d)
-    return out
+def partition_path(month, data_dir=None):
+    return dataset.partition_path(DATASET, month, data_dir)
 
 
-def load(data_dir=None):
+def write_month(df, month, data_dir=None):
+    return dataset.write_month(df, DATASET, month, data_dir)
+
+
+def load(data_dir=None, where=None):
     """The whole cleaned table as a DataFrame (via DuckDB, which reads the partitions)."""
-    import duckdb
-    pattern = Path(data_dir or DATA_DIR) / "clean" / f"dataset={DATASET}" / "*" / "*.parquet"
-    con = duckdb.connect()
-    con.execute("SET TimeZone = 'UTC'")   # otherwise DuckDB shows tz-aware columns in the machine's zone
-    df = con.sql(f"select * exclude (dataset, month) from read_parquet('{pattern}', hive_partitioning=true) "
-                 "order by interval_start_utc").df()
-    for c in ("interval_start_utc", "interval_end_utc", "published_at"):
-        df[c] = df[c].dt.tz_convert("UTC")
-    df["delivery_date"] = pd.to_datetime(df.delivery_date).dt.date
-    return df
+    return dataset.load(DATASET, data_dir, where)
 
 
 # ---------------------------------------------------------------------- spot checks
@@ -206,34 +171,20 @@ def spot_check(client, df, picks=None):
     return results
 
 
-# ---------------------------------------------------------------------- run
-def run(mode, client=None, data_dir=None, do_spot_check=True, log=print):
+# ---------------------------------------------------------------------- report and run
+def report(df, client=None, run_info=None):
     from . import validate
-    store = RawStore(EMIL_ID, data_dir)
-    new = []
-    if mode in ("backfill", "update"):
-        from .client import ErcotClient
-        client = client or ErcotClient()
-        new = store.sync(client, *sync_window(mode, store), log=log)
-        months = all_months() if mode == "backfill" else sorted(months_touched(new))
-    elif mode == "rebuild":
-        months = all_months()
-    else:
-        raise ValueError(mode)
+    checks = [validate.check_unique(df, ["settlement_point", "interval_start_utc"])]
+    checks += validate.check_complete(df, MINUTES, known_gaps=KNOWN_GAPS_UTC)
+    checks.append(validate.check_price_bounds(df))
+    checks += validate.check_publication(df)
+    checks.append(validate.check_repostings(df))
+    spots = spot_check(client, df) if client else None
+    return validate.build_report(DATASET, df, checks, run_info, spots)
 
-    manifest = store.manifest()
-    for m in months:
-        df = build_month(store, m, manifest)
-        if not df.empty:
-            log(f"{DATASET} {m}: {len(df)} rows -> {write_month(df, m, data_dir)}")
 
-    df = load(data_dir)
-    spots = spot_check(client, df) if (do_spot_check and client) else None
-    report = validate.report_rt_prices(df, known_gaps=KNOWN_GAPS_UTC, run_info={
-        "mode": mode, "new_documents": len(new), "months_rebuilt": months}, spot_checks=spots)
-    path = validate.write_report(report, DATASET, data_dir)
-    log(f"data-quality report: {path}")
-    return report
+def run(mode, client=None, data_dir=None, do_spot_check=True, log=print):
+    return dataset.run(sys.modules[__name__], mode, client, data_dir, do_spot_check, log)
 
 
 def main(argv=None):

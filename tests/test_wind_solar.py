@@ -1,0 +1,88 @@
+"""Offline tests of datasets 4a/4b (wind and solar vintages) on synthetic files laid out like the
+real ones: posted hourly at :55, 48 past hours (with actuals) + 168 ahead, HOUR_ENDING "09"."""
+
+from datetime import date, datetime, timedelta
+
+import pandas as pd
+
+from ercot_data.archive import RawStore
+from ercot_data.timeutil import CPT, UTC
+from ercot_data.wind_solar import SOLAR, WIND
+from test_rt_prices import write_doc
+
+SOLAR_HEADER = "DELIVERY_DATE,HOUR_ENDING,SYSTEM_WIDE_GEN,COP_HSL_SYSTEM_WIDE,STPPF_SYSTEM_WIDE,PVGRPP_SYSTEM_WIDE,SYSTEM_WIDE_HSL,DSTFlag"
+
+
+def vintage_csv(posted_local, gen=lambda t: 1000.0 + t.hour):
+    """Rows for every hour from 48 h before to 168 h after the posting (local, interval-ending)."""
+    posted_utc = posted_local.replace(tzinfo=CPT).astimezone(UTC)
+    first = (posted_utc - timedelta(hours=48)).replace(minute=0, second=0)
+    lines = [SOLAR_HEADER]
+    for k in range(216):
+        start = first + timedelta(hours=k)
+        local = start.astimezone(CPT)
+        ended = start + timedelta(hours=1) <= posted_utc
+        g = f"{gen(local):.2f}" if ended else ""
+        hsl = "1500" if ended else ""
+        lines.append(f"{local:%m/%d/%Y},{local.hour + 1:02d},{g},1200,1100,900,{hsl},{'Y' if local.fold else 'N'}")
+    return "\n".join(lines)
+
+
+def make_store(tmp_path, posts, gen=None):
+    store = RawStore(SOLAR.EMIL_ID, tmp_path)
+    store.dir.mkdir(parents=True, exist_ok=True)
+    for n, p in enumerate(posts):
+        write_doc(store, 8000 + n, "PVGRHRLYAVGACTNP4737_csv", p, vintage_csv(p, **({"gen": gen(n)} if gen else {})))
+    return store
+
+
+def hourly(start, n):
+    return [start + timedelta(hours=k) for k in range(n)]
+
+
+def test_parse_and_columns(tmp_path):
+    df = SOLAR.build_month(make_store(tmp_path, [datetime(2026, 6, 15, 10, 55)]), "2026-06")
+    assert len(df) == 216 and df.interval_start_utc.is_unique
+    assert {"system_wide_gen", "stppf_system_wide", "pvgrpp_system_wide", "cop_hsl_system_wide"} <= set(df.columns)
+    past, future = df[df.hours_ahead <= 0], df[df.hours_ahead > 0]
+    assert past.system_wide_gen.notna().all() and future.system_wide_gen.isna().all()
+    assert len(past) == 48
+
+
+def test_checks_pass_and_flag(tmp_path):
+    df = SOLAR.build_month(make_store(tmp_path, hourly(datetime(2026, 6, 15, 0, 55), 4)), "2026-06")
+    checks = SOLAR.check_structure(df) + [SOLAR.check_values(df)] + SOLAR.check_actuals(df, start_date=date(2026, 6, 13))
+    assert [c["status"] for c in checks] == ["PASS"] * 5, checks
+    gappy = df[df.published_at != df.published_at.unique()[1]]          # one posting missing: a 2 h gap
+    assert SOLAR.check_structure(gappy)[1]["status"] == "FLAG"
+
+
+def test_actuals_take_latest_posting(tmp_path):
+    # Two postings an hour apart that disagree about the same past hour: the later one wins
+    posts = [datetime(2026, 6, 15, 10, 55), datetime(2026, 6, 15, 11, 55)]
+    df = SOLAR.build_month(make_store(tmp_path, posts, gen=lambda n: (lambda t: 100.0 * (n + 1))), "2026-06")
+    a = SOLAR.actuals(df)
+    assert a.interval_start_utc.is_unique
+    shared = a[a.n_postings == 2]
+    assert len(shared) == 47 and (shared.gen_mw == 200.0).all()
+
+
+def test_fall_back_day(tmp_path):
+    df = SOLAR.build_month(make_store(tmp_path, [datetime(2026, 11, 2, 12, 55)]), "2026-11")
+    nov1 = df[df.delivery_date == date(2026, 11, 1)]
+    assert len(nov1) == 25 and nov1.dst_flag.sum() == 1 and nov1.interval_start_utc.is_unique
+
+
+def test_wind_and_solar_are_configured():
+    assert (WIND.EMIL_ID, WIND.DATASET) == ("NP4-732-CD", "wind_forecast")
+    assert (SOLAR.EMIL_ID, SOLAR.DATASET) == ("NP4-737-CD", "solar_forecast")
+
+
+def test_missing_actual_fails_unless_known(tmp_path):
+    from ercot_data.wind_solar import RenewableReport
+    df = SOLAR.build_month(make_store(tmp_path, [datetime(2026, 6, 15, 10, 55)]), "2026-06")
+    hole = df[df.system_wide_gen.notna()].interval_start_utc.iloc[10]
+    df.loc[df.interval_start_utc == hole, "system_wide_gen"] = None
+    assert [c["status"] for c in SOLAR.check_actuals(df, start_date=date(2026, 6, 13))] == ["FAIL"]
+    known = RenewableReport("X", "x", "/x", "x", known_actual_gaps=[str(hole.tz_localize(None))])
+    assert [c["status"] for c in known.check_actuals(df, start_date=date(2026, 6, 13))] == ["PASS", "FLAG"]

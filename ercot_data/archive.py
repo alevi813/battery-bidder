@@ -145,13 +145,15 @@ class RawStore:
         return datetime.fromisoformat(max(posts)[:19]) if posts else None
 
 
-def sync_window(mode, store, now_local=None):
+def sync_window(mode, store, now_local=None, lead_days=0):
     """The posting-time window to sync: everything since START_DATE for "backfill", or from a
-    day before the newest stored document for "update" (cheap, since known docIds are skipped)."""
+    day before the newest stored document for "update" (cheap, since known docIds are skipped).
+    lead_days: start the backfill earlier, for reports posted before the day they cover
+    (day-ahead prices for day D are posted on day D-1)."""
     now_local = now_local or datetime.now(CPT).replace(tzinfo=None, microsecond=0)
     latest = store.latest_post()
     if mode == "backfill" or latest is None:
-        return datetime.combine(START_DATE, datetime.min.time()), now_local
+        return datetime.combine(START_DATE - timedelta(days=lead_days), datetime.min.time()), now_local
     if mode == "update":
         return latest - timedelta(days=1), now_local
     raise ValueError(f"unknown mode {mode!r} (use backfill or update)")

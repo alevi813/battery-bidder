@@ -57,7 +57,8 @@ def check_complete(df, minutes, start_date=START_DATE, known_gaps=()):
                   (t.tz_convert("America/Chicago").date() == d)) for d in full_days}
     bad = {str(d): (int(counts[d]), expected_n[d]) for d in full_days if counts[d] != expected_n[d]}
     dst = {str(d): int(counts[d]) for d in full_days if expected_intervals(d, minutes) != 24 * 60 // minutes}
-    out.append(_result("intervals per day (96, or 92/100 on DST days)", not bad,
+    n_day = 24 * 60 // minutes
+    out.append(_result(f"intervals per day ({n_day}, or {n_day - 60 // minutes}/{n_day + 60 // minutes} on DST days)", not bad,
                        f"{len(full_days)} complete days checked; DST days: {dst}" +
                        (f"; days with known gaps: {sorted(str(d) for d in known_days)}" if known_days else "") +
                        (f"; wrong counts (got, expected): {bad}" if bad else "")))
@@ -87,25 +88,41 @@ def check_publication(df, max_lag=timedelta(hours=1)):
     ]
 
 
-def report_rt_prices(df, run_info=None, spot_checks=None, known_gaps=()):
-    checks = [check_unique(df, ["settlement_point", "interval_start_utc"])]
-    checks += check_complete(df, 15, known_gaps=known_gaps)
-    checks.append(check_price_bounds(df))
-    checks += check_publication(df)
-    reposted = int((df.n_postings > 1).sum())
-    checks.append(_result("re-posted intervals (corrections)", reposted == 0,
-                          f"{reposted} intervals had more than one posting (latest kept)", fail_status="FLAG"))
+def check_vintage_gaps(published_at, max_gap=timedelta(hours=1, minutes=30)):
+    """Forecasts are posted hourly: list gaps between consecutive postings longer than max_gap.
+    A FLAG, not a FAIL: a missing posting leaves no hole in the target hours (the next covers them)."""
+    t = pd.Series(sorted(pd.to_datetime(pd.Series(published_at).unique(), utc=True)))
+    gaps = t.diff()
+    missing = gaps[gaps > max_gap]
+    return _result("hourly vintages", missing.empty,
+                   f"{len(t)} vintages; {len(missing)} gaps longer than {max_gap}" +
+                   (f", e.g. {[f'{t[i] - gaps[i]} -> {t[i]}' for i in missing.index[:5]]}" if len(missing) else ""),
+                   fail_status="FLAG")
+
+
+def check_repostings(df, col="n_postings"):
+    reposted = int((df[col] > 1).sum())
+    return _result("re-posted intervals (corrections)", reposted == 0,
+                   f"{reposted} intervals had more than one posting (latest kept)", fail_status="FLAG")
+
+
+def check_spot(spot_checks):
+    bad = [s for s in spot_checks if not s["ok"]]
+    return _result("spot checks vs API query endpoint", not bad, f"{len(spot_checks) - len(bad)}/{len(spot_checks)} match")
+
+
+def build_report(dataset, df, checks, run_info=None, spot_checks=None, time_col="interval_start_cpt"):
+    """Assemble a report. A run is ok when no check FAILs."""
     if spot_checks is not None:
-        bad = [s for s in spot_checks if not s["ok"]]
-        checks.append(_result("spot checks vs API query endpoint", not bad,
-                              f"{len(spot_checks) - len(bad)}/{len(spot_checks)} match"))
+        checks = checks + [check_spot(spot_checks)]
     return {
-        "dataset": "rt_prices_hb_houston",
+        "dataset": dataset,
         "generated_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         "run": run_info or {},
         "rows": len(df),
-        "first_interval_cpt": str(df.interval_start_cpt.min()),
-        "last_interval_cpt": str(df.interval_start_cpt.max()),
+        "first": str(df[time_col].min()) if len(df) else None,
+        "last": str(df[time_col].max()) if len(df) else None,
+        "time_col": time_col,
         "checks": checks,
         "spot_checks": spot_checks,
         "ok": all(c["status"] != "FAIL" for c in checks),
@@ -115,8 +132,8 @@ def report_rt_prices(df, run_info=None, spot_checks=None, known_gaps=()):
 def to_markdown(report):
     lines = [f"# Data-quality report: {report['dataset']}", "",
              f"Generated {report['generated_at_utc']}. Run: `{json.dumps(report['run'])}`", "",
-             f"{report['rows']:,} rows, intervals starting {report['first_interval_cpt']} to "
-             f"{report['last_interval_cpt']} (CPT). **Overall: {'OK' if report['ok'] else 'FAILED'}**", "",
+             f"{report['rows']:,} rows; `{report['time_col']}` from {report['first']} to {report['last']}. "
+             f"**Overall: {'OK' if report['ok'] else 'FAILED'}**", "",
              "| Check | Status | Detail |", "|---|---|---|"]
     lines += [f"| {c['check']} | {c['status']} | {c['detail']} |" for c in report["checks"]]
     if report.get("spot_checks"):

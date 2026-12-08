@@ -87,10 +87,17 @@ class ErcotClient:
             headers = {"Authorization": f"Bearer {self._id_token()}"}
             if self.key:   # otherwise a network secret supplies it
                 headers["Ocp-Apim-Subscription-Key"] = self.key
-            if json_body is None:
-                r = self.session.get(url, params=params, headers=headers, timeout=120)
-            else:
-                r = self.session.post(url, params=params, json=json_body, headers=headers, timeout=300)
+            try:
+                if json_body is None:
+                    r = self.session.get(url, params=params, headers=headers, timeout=120)
+                else:
+                    r = self.session.post(url, params=params, json=json_body, headers=headers, timeout=300)
+            except (requests.ConnectionError, requests.Timeout):
+                # A dropped connection or a timeout: wait and try again, like a 5xx.
+                if attempt == self.max_retries:
+                    raise
+                time.sleep(min(5 * 2 ** attempt, 120))
+                continue
             self.request_count += 1
             if r.status_code == 200:
                 return r

@@ -11,10 +11,12 @@ import argparse
 import sys
 from datetime import datetime
 
-from . import rt_prices
+from . import actual_load, da_prices, load_forecast, rt_prices
+from .wind_solar import SOLAR, WIND
 from .archive import DATA_DIR
 
-DATASETS = {"rt_prices": rt_prices}    # more are added here as they're built
+DATASETS = {"rt_prices": rt_prices, "da_prices": da_prices, "load_forecast": load_forecast,
+            "wind": WIND, "solar": SOLAR, "actual_load": actual_load}    # more are added here as they're built
 
 
 def main(argv=None):

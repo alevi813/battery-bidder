@@ -95,3 +95,18 @@ def test_bulk_download_posts_doc_ids():
     c = ErcotClient(session=s, env=ENV, min_interval=0)
     assert c.download_bulk("NP6-905-CD", [1, 2]) == b"x"
     assert s.gets[0][0] == client_mod.API_BASE + "/archive/np6-905-cd/download"
+
+
+def test_connection_errors_are_retried():
+    import requests
+
+    class Flaky(FakeSession):
+        def get(self, url, params=None, headers=None, timeout=None):
+            if not self.gets:
+                self.gets.append((url, headers))
+                raise requests.ConnectionError("connection reset by peer")
+            return super().get(url, params, headers, timeout)
+
+    s = Flaky([200])
+    assert ErcotClient(session=s, env=ENV, min_interval=0).get_json("/x") == {"ok": True}
+    assert len(s.gets) == 2
