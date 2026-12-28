@@ -95,3 +95,22 @@ def test_solar_spring_forward_label_is_fixed():
     assert fix_spring_forward_label(meta).delivery_hour.tolist() == [1, 2, 4, 3]   # only on the DST day
     wind_style = pd.DataFrame({"delivery_date": [date(2026, 3, 8)] * 3, "delivery_hour": [1, 2, 4]})
     assert fix_spring_forward_label(wind_style).delivery_hour.tolist() == [1, 2, 4]
+
+
+def test_old_column_names_are_renamed(tmp_path):
+    """Files from 2017-2021 call actual output ACTUAL_*; they get the current GEN names, and a
+    column added later (SYSTEM_WIDE_HSL) is simply empty in the older months."""
+    old = ("DELIVERY_DATE,HOUR_ENDING,ACTUAL_SYSTEM_WIDE,COP_HSL_SYSTEM_WIDE,STPPF_SYSTEM_WIDE,PVGRPP_SYSTEM_WIDE,DSTFlag\n"
+           "07/15/2019,14:00,2100.5,2300,2200,1900,N\n")
+    new = ("DELIVERY_DATE,HOUR_ENDING,SYSTEM_WIDE_GEN,COP_HSL_SYSTEM_WIDE,STPPF_SYSTEM_WIDE,PVGRPP_SYSTEM_WIDE,SYSTEM_WIDE_HSL,DSTFlag\n"
+           "07/15/2026,14:00,21000.5,23000,22000,19000,23500,N\n")
+    entry = lambda n, t: {"docId": n, "published_at_utc": t}
+    a = SOLAR.parse_file(old, entry(1, "2019-07-15T18:00:00+00:00"))
+    assert "system_wide_gen" in a and "actual_system_wide" not in a and a.system_wide_gen.iloc[0] == 2100.5
+    from ercot_data import dataset
+    for month, text, e in [("2019-07", old, entry(1, "2019-07-15T18:00:00+00:00")),
+                           ("2026-07", new, entry(2, "2026-07-15T18:00:00+00:00"))]:
+        dataset.write_month(SOLAR.clean([SOLAR.parse_file(text, e)]), SOLAR.DATASET, month, tmp_path)
+    df = SOLAR.load(tmp_path)
+    assert list(df.system_wide_gen) == [2100.5, 21000.5]
+    assert pd.isna(df.system_wide_hsl.iloc[0]) and df.system_wide_hsl.iloc[1] == 23500

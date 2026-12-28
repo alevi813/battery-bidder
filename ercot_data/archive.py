@@ -30,7 +30,10 @@ from .timeutil import CPT, UTC
 # directory you run from. Set BATTERY_DATA_DIR to keep it elsewhere, e.g. an external drive.
 REPO_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("BATTERY_DATA_DIR") or REPO_DIR / "data").expanduser()
-START_DATE = date(2025, 12, 5)        # RTC+B go-live: the dataset starts here
+# The dataset starts at RTC+B go-live (2025-12-05). Set BATTERY_START_DATE (YYYY-MM-DD) for a longer
+# history, e.g. for training forecast models, preferably together with its own BATTERY_DATA_DIR
+# (see README, "Longer history"): prices before go-live were formed differently.
+START_DATE = date.fromisoformat(os.environ.get("BATTERY_START_DATE") or "2025-12-05")
 PAGE_SIZE = 1000
 LOCAL_FMT = "%Y-%m-%dT%H:%M:%S"
 

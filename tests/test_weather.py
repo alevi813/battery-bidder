@@ -217,3 +217,9 @@ def test_unreachable_spot_checks_flag_not_fail(tmp_path):
     status = {c["check"]: c["status"] for c in rep["checks"]}
     assert status["spot checks could run"] == "FLAG"
     assert rep["ok"]                                       # IEM being unreachable isn't a data problem
+
+
+def test_no_nbs_runs_expected_before_its_archive_starts():
+    assert weather.expected_runs("NBS", pd.Timestamp("2017-07-01", tz="UTC"), pd.Timestamp("2018-11-06 23:00", tz="UTC")) == []
+    assert len(weather.expected_runs("NBS", pd.Timestamp("2018-11-06", tz="UTC"), pd.Timestamp("2018-11-07 23:00", tz="UTC"))) == 4
+    assert len(weather.expected_runs("GFS", pd.Timestamp("2017-07-01", tz="UTC"), pd.Timestamp("2017-07-01 23:00", tz="UTC"))) == 4
