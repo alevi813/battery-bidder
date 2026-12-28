@@ -60,7 +60,8 @@ URL = "https://mesonet.agron.iastate.edu/cgi-bin/request/mos.py"
 SPOT_URL = "https://mesonet.agron.iastate.edu/api/1/mos.json"
 MODELS = ["GFS", "NBS"]
 PUBLISH_DELAY = timedelta(hours=5)        # ASSUMED, see the docstring
-MIN_GAP = 1.0                             # seconds between requests to IEM (be polite)
+MIN_GAP = 3.0                             # seconds between requests to IEM (it answers 429 if we go faster)
+SLOW_DOWN_WAIT = 60                       # seconds to pause after a 429 "too many requests" (times the attempt number)
 KEY = ["model", "station", "run_time_utc", "valid_time_utc"]
 
 # station -> ERCOT weather zone (names as in the load forecast report)
@@ -116,7 +117,7 @@ class WeatherStore:
         t = self.downloaded.get(str(p.relative_to(self.dir)))
         return p.exists() and t is not None and t >= self.final_from(month)
 
-    def fetch(self, model, station, month, session, retries=4):
+    def fetch(self, model, station, month, session, retries=6):
         """Download one month for one station, unless we already hold its final version.
         Returns True if a file was downloaded. Safe to repeat (idempotent)."""
         if self.have_final(model, station, month):
@@ -127,17 +128,21 @@ class WeatherStore:
                   "ets": f"{next_month(start) - timedelta(days=1):%Y-%m-%d}T23:59Z"}
         for attempt in range(retries + 1):
             time.sleep(max(0.0, MIN_GAP - (time.time() - self._last)))
-            self._last = time.time()
             try:
                 r = session.get(URL, params=params, timeout=120)
-                if r.status_code == 200 and r.text.startswith("runtime"):
+                status, err = r.status_code, f"HTTP {r.status_code}: {r.text[:100]!r}"
+                if status == 200 and r.text.startswith("runtime"):
+                    self._last = time.time()
                     break
-                err = f"HTTP {r.status_code}: {r.text[:100]!r}"
             except requests.RequestException as e:   # IEM occasionally resets a connection
-                err = repr(e)
+                status, err = None, repr(e)
             if attempt == retries:
                 raise RuntimeError(f"IEM download failed for {model} {station} {month}: {err}")
-            time.sleep(5 * 2 ** attempt)
+            if status == 429:                        # IEM's rate limit: back off for a while
+                time.sleep(SLOW_DOWN_WAIT * (attempt + 1))
+            else:
+                time.sleep(min(5 * 2 ** attempt, 120))
+            self._last = time.time()
         target = self.path(model, station, month)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".tmp")

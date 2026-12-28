@@ -125,3 +125,20 @@ def test_implausible_values_flagged():
     assert weather.check_values(df)["status"] == "PASS"
     df.loc[0, "tmp_f"] = 140
     assert weather.check_values(df)["status"] == "FLAG"
+
+
+def test_backs_off_on_429(tmp_path, monkeypatch):
+    waits = []
+    monkeypatch.setattr(weather.time, "sleep", waits.append)
+
+    class Limited:
+        calls = 0
+
+        def get(self, url, params=None, timeout=None):
+            Limited.calls += 1
+            if Limited.calls <= 2:
+                return NS(status_code=429, text="Too many requests from your IP address, slow down.")
+            return NS(status_code=200, text=fake_csv("GFS", "KIAH", params["sts"], params["ets"]))
+
+    assert weather.WeatherStore(tmp_path).fetch("GFS", "KIAH", "2026-01", Limited())
+    assert weather.SLOW_DOWN_WAIT in waits and 2 * weather.SLOW_DOWN_WAIT in waits
