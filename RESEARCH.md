@@ -207,8 +207,40 @@ Forecast terms:
    Notice M-C111926-01, a DAM price correction on 2026-11-19). The pipeline should keep every posting
    and let the cleaned table choose the latest, while keeping `published_at` honest.
 
+## 6. Weather forecasts (dataset 6, added 2026-12-28)
+
+Why: to forecast day-ahead load better than ERCOT, a model needs weather *forecasts as they were
+issued* (using the weather that actually happened would leak information ERCOT didn't have).
+
+Free options considered:
+- **Iowa Environmental Mesonet (IEM) MOS archive: chosen.** NOAA's station forecasts (MOS) for
+  airports, archived run by run: GFS MOS since 2003, NBM short-range text (NBS) since Nov 2018, NBM
+  extended (NBE) since Jul 2020. Public domain (NOAA data), small CSV files, no key. Checked on
+  KIAH: 2017-07-01 GFS and 2019-07-01 NBS exist; times are UTC (forecast low at 12Z, high at 21Z).
+- **Open-Meteo Previous Runs API:** hourly, more variables, and the forecast from 1-7 days earlier
+  directly. But history may start only in Jan 2024 (sources disagree; UNVERIFIED), and the free
+  tier is non-commercial only. Its Historical Forecast API is stitched from the first hours of each
+  run, so it is close to observed weather: not suitable for a day-ahead model.
+- **NOAA NBM grids on AWS (noaa-nbm-grib2-pds):** best quality, free, but large GRIB2 files and
+  history apparently from ~2021 (UNVERIFIED). A later option.
+
+Findings and assumptions:
+- Both GFS and NBS forecast every 3 h out to 72 h; 4 runs a day. NBS run hours changed:
+  00/07/12/19Z until 2020-02-25, 01/07/13/19Z until 2026-05-05, 00/06/12/18Z since (from IEM's
+  archive page; matched on samples).
+- **Publication time is not in the archive.** `published_at` = run time + 5 h, an assumption meant
+  to be conservative. UNVERIFIED: I understand MOS bulletins come out roughly 1-4 h after the run.
+  With a 10:00 CPT day-ahead cutoff (UNVERIFIED too) that means the 06Z GFS and 06/07Z NBS runs are
+  usable, the 12Z/13Z runs are not.
+- Stations (12): two per large ERCOT weather zone, one per small zone; the airport-to-zone mapping
+  is my own, not ERCOT's official station list.
+- IEM sometimes resets a connection mid-download; the module retries with back-off.
+- Not included (yet): NBE (12-hourly, longer range), LAMP (hourly but short range), observations.
+
 ## Network hosts the pipeline will need
 
 `api.ercot.com` (data), `apiexplorer.ercot.com` / `developer.ercot.com` (docs, key signup),
 probably `ercotb2c.b2clogin.com` (token, UNVERIFIED), and `ftp.puc.texas.gov` (to verify the cap).
 None are allowed in this environment yet.
+
+Update 2026-12-28: `mesonet.agron.iastate.edu` (weather forecasts) is now allowed and used.
