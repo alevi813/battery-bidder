@@ -43,6 +43,16 @@ def fix_spring_forward_label(meta):
     return meta
 
 
+def rename_old_column(col):
+    """Older files (checked: 2017-2021) call actual output ACTUAL_SYSTEM_WIDE / ACTUAL_LZ_...;
+    current ones SYSTEM_WIDE_GEN / GEN_LZ_.... Use the current names throughout."""
+    if col == "actual_system_wide":
+        return "system_wide_gen"
+    if col.startswith("actual_"):
+        return "gen_" + col[len("actual_"):]
+    return col
+
+
 class RenewableReport:
     """One of the two reports. Has the attributes and functions dataset.run expects."""
     LEAD_DAYS = 1           # vintages posted on 2025-12-04 too, so 12-05 decisions have a forecast
@@ -59,7 +69,7 @@ class RenewableReport:
     def parse_file(self, text, entry):
         raw = pd.read_csv(io.StringIO(text), dtype={"HOUR_ENDING": str, "DSTFlag": str})
         values = raw.drop(columns=["DELIVERY_DATE", "HOUR_ENDING", "DSTFlag"]).astype(float)
-        values.columns = [c.lower() for c in values.columns]
+        values.columns = [rename_old_column(c.lower()) for c in values.columns]
         meta = pd.DataFrame({
             "published_at": pd.Timestamp(entry["published_at_utc"]),
             "doc_id": entry["docId"],

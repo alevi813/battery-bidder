@@ -86,14 +86,15 @@ def parquet_glob(dataset, data_dir=None):
 
 
 def duck(src):
-    """A DuckDB connection with a view `t` over a DataFrame or a Parquet glob (times in UTC)."""
+    """A DuckDB connection with a view `t` over a DataFrame or a Parquet glob (times in UTC).
+    Partitions are matched by column name, so a column ERCOT added later is NULL in older months."""
     import duckdb
     con = duckdb.connect()
     con.execute("SET TimeZone = 'UTC'")
     if isinstance(src, pd.DataFrame):
         con.register("t", src)
     else:
-        con.execute(f"create view t as select * from read_parquet('{src}', hive_partitioning = true)")
+        con.execute(f"create view t as select * from read_parquet('{src}', hive_partitioning = true, union_by_name = true)")
     return con
 
 
@@ -104,7 +105,7 @@ def load(dataset, data_dir=None, where=None, order_by="interval_start_utc"):
     pattern = dataset_dir(dataset, data_dir) / "*" / "*.parquet"
     con = duckdb.connect()
     con.execute("SET TimeZone = 'UTC'")      # otherwise DuckDB shows tz-aware columns in the machine's zone
-    sql = f"select * exclude (dataset, month) from read_parquet('{pattern}', hive_partitioning=true)"
+    sql = f"select * exclude (dataset, month) from read_parquet('{pattern}', hive_partitioning=true, union_by_name=true)"
     if where:
         sql += f" where {where}"
     df = con.sql(sql + (f" order by {order_by}" if order_by else "")).df()

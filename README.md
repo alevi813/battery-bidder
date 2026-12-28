@@ -47,6 +47,36 @@ Each run ends by writing a data-quality report per dataset to `data/reports/<dat
 (PASS / FLAG = worth a look / FAIL), and exits non-zero if any check FAILs. The API is called at
 most once per 2.5 s; an interrupted run can simply be re-run.
 
+### Longer history (for training forecast models)
+
+The main dataset starts at RTC+B go-live (2025-12-05), because prices before it were formed
+differently. For training load, wind and solar models you can build a longer history back to
+mid-2017 (the load forecast archive starts on 2017-06-29). Keep it in its own folder, so the
+battery benchmarks keep using post-go-live data only:
+
+```bash
+export BATTERY_DATA_DIR=data/history      # inside data/, so git ignores it too
+export BATTERY_START_DATE=2017-07-01
+.venv/bin/python -m ercot_data backfill   # ~10 h and ~11 GB the first time; safe to stop and re-run
+.venv/bin/python -m ercot_data update     # afterwards (same two variables set)
+```
+
+Then point notebooks or code at it the same way (set the variables before starting Python or Jupyter).
+`--only load_forecast` etc. works too, e.g. to fetch the datasets you need first.
+
+What to expect in the older data (checked on sample files from 2017, 2019 and 2021):
+- All six ERCOT reports have the same layout. Wind and solar files called actual output
+  `ACTUAL_...` instead of `..._GEN`; the parser renames it. Solar's `system_wide_hsl` column
+  only exists in recent files (empty before).
+- The load forecast had 6 models in 2017 (A3, A6, E, E1, E2, E3), 7 from about 2019 (+M) and
+  8 now (+X). Exactly one is in use per target hour throughout.
+- Weather: GFS forecasts cover the whole period; NBM ones start on 2018-11-07.
+- Expect data-quality FLAGs and possibly FAILs that are real history, to review rather than
+  "fix": e.g. Winter Storm Uri (Feb 2021: load shed, prices at the then $9,000 cap), and
+  intervals ERCOT never published (only the 2026 ones are listed as known gaps so far).
+- UNVERIFIED: the archive reports a 7-year retention (2555 days), yet still holds files from
+  2014. If the oldest files do start to disappear, back up `data/history/raw` once downloaded.
+
 ## Datasets
 
 | Dataset (`--only` name) | Report | Rows | Partitioned by | Size / year |

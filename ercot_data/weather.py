@@ -226,8 +226,9 @@ def expected_runs(model, first, last):
     table = GFS_CYCLES if model == "GFS" else NBS_CYCLES
     out, d = [], first.date()
     while d <= last.date():
-        hours = [h for since, h in table if since <= d][-1]
-        out += [pd.Timestamp(datetime(d.year, d.month, d.day, h), tz="UTC") for h in hours]
+        hours = [h for since, h in table if since <= d]
+        if hours:                            # none before the model's archive starts (NBS: 2018-11-07)
+            out += [pd.Timestamp(datetime(d.year, d.month, d.day, h), tz="UTC") for h in hours[-1]]
         d += timedelta(days=1)
     return [t for t in out if first <= t <= last]
 
