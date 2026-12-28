@@ -57,12 +57,17 @@ most once per 2.5 s; an interrupted run can simply be re-run.
 | `wind_forecast` (`wind`) | NP4-732-CD | vintage × target hour (48 h back, 7 days ahead) | posting month | ~85 MB |
 | `solar_forecast` (`solar`) | NP4-737-CD | vintage × target hour | posting month | small |
 | `actual_load` (`actual_load`) | NP6-345-CD | one per hour (8 weather zones + total) | delivery month | < 1 MB |
+| `weather_forecast` (`weather`) | IEM MOS archive (not ERCOT) | model × station × run × forecast time (GFS and NBM, 12 Texas airports, every 3 h out to 72 h) | run month (UTC) | ~4.5 MB (raw files ~100 MB) |
 
 Every row has `interval_start_utc` / `interval_end_utc` (exact), `interval_start_cpt` /
 `interval_end_cpt` (local wall clock; on the fall-back day `dst_flag` tells the two 01:00s apart),
 ERCOT's own date/hour/DST fields, and `published_at` (UTC, when ERCOT posted the file). Forecast
 tables also have `hours_ahead` (target-hour end minus `published_at`; **<= 0 means the hour had
 already ended, so it isn't a forecast**). Each module's docstring explains its columns.
+
+The weather table is different: its forecasts are for an instant, not an interval, so it has
+`run_time_utc`, `valid_time_utc` / `valid_time_cpt`, and `published_at` = run time + 5 h. That
+delay is an **assumption** (the archive has no publication times); see `ercot_data/weather.py`.
 
 Actual wind/solar output per hour comes from the forecast tables (the latest posted `system_wide_gen`):
 `WIND.actuals()` / `SOLAR.actuals()` in `ercot_data/wind_solar.py`.
@@ -98,6 +103,7 @@ ORDER BY interval_start_utc;
 ```
 data/raw/<emil-id>/<YYYY-MM>/<docId>.zip                 files exactly as ERCOT posted them (one per docId)
 data/raw/<emil-id>/manifest.jsonl                        archive listing of every downloaded file (postDatetime etc.)
+data/raw/iem_mos/<model>/<station>/<YYYY-MM>.csv         weather forecasts as downloaded from IEM (+ manifest.jsonl)
 data/clean/dataset=<name>/month=<YYYY-MM>/data.parquet   cleaned tables
 data/reports/<name>/                                     data-quality report per run
 ```
@@ -110,6 +116,8 @@ data/reports/<name>/                                     data-quality report per
 - `ercot_data/timeutil.py`: ERCOT interval-ending CPT times to UTC; the DST convention is documented at the top
 - `ercot_data/validate.py`: checks and the data-quality report
 - `ercot_data/rt_prices.py`, `da_prices.py`, `load_forecast.py`, `wind_solar.py`, `actual_load.py`: one module per dataset
+- `ercot_data/weather.py`: weather forecasts from the Iowa Environmental Mesonet (needs network access to
+  `mesonet.agron.iastate.edu`; no credentials)
 - `ercot_data/__main__.py`: `python -m ercot_data ...` runs every dataset
 - `notebooks/explore.ipynb`: exploration notebook
 - `tests/`: offline tests, plus `test_data_*.py`, which check the real data once it's built
