@@ -304,7 +304,10 @@ def run(mode, data_dir=None, do_spot_check=True, log=print, start=START_DATE, se
             if n:
                 changed.append(m)
                 log(f"{DATASET} {m}: downloaded {n} files")
-        months = changed
+        # also months downloaded earlier but never built (e.g. an earlier run stopped part-way)
+        unbuilt = [m for m in months if not dataset.partition_path(DATASET, m, data_dir).exists()
+                   and any(store.path(md, s, m).exists() for md in MODELS for s in STATIONS)]
+        months = sorted(set(changed) | set(unbuilt))
     elif mode != "rebuild":
         raise ValueError(f"unknown mode {mode!r}")
     for m in months:

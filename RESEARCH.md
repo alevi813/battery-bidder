@@ -234,7 +234,13 @@ Findings and assumptions:
   usable, the 12Z/13Z runs are not.
 - Stations (12): two per large ERCOT weather zone, one per small zone; the airport-to-zone mapping
   is my own, not ERCOT's official station list.
-- IEM sometimes resets a connection mid-download; the module retries with back-off.
+- IEM sometimes resets a connection, and answers HTTP 429 ("too many requests") at about one
+  request per second; the module waits 3 s between requests and backs off on 429.
+- **Backfill 2025-12-01 to 2026-12-28 (834k rows):** no duplicates, all values plausible, all runs
+  reach 48 h ahead, 4/4 spot checks match IEM's JSON API. Missing runs, the same at every station
+  (so source outages): GFS 2026-09-20 00Z; NBS 6 runs, including 2026-02-22 07Z and 2026-11-03
+  12Z/18Z. From 2026-05-01 to 05-05 IEM holds NBS runs on *both* schedules (old 01/07/13/19Z and new
+  00/06/12/18Z, plus 08-11Z on 05-05): extra runs, not duplicates.
 - Not included (yet): NBE (12-hourly, longer range), LAMP (hourly but short range), observations.
 
 ## Network hosts the pipeline will need

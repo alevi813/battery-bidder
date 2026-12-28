@@ -142,3 +142,12 @@ def test_backs_off_on_429(tmp_path, monkeypatch):
 
     assert weather.WeatherStore(tmp_path).fetch("GFS", "KIAH", "2026-01", Limited())
     assert weather.SLOW_DOWN_WAIT in waits and 2 * weather.SLOW_DOWN_WAIT in waits
+
+
+def test_months_downloaded_by_a_stopped_run_are_built_later(tmp_path):
+    store = weather.WeatherStore(tmp_path)
+    for model in weather.MODELS:                       # downloaded, but the run stopped before building
+        for station in weather.STATIONS:
+            store.fetch(model, station, "2026-01", FakeIEM())
+    weather.run("update", tmp_path, start=date(2026, 1, 1), session=FakeIEM(), do_spot_check=False, log=lambda *a: None)
+    assert weather.dataset.partition_path(weather.DATASET, "2026-01", tmp_path).exists()
