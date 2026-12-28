@@ -57,7 +57,7 @@ most once per 2.5 s; an interrupted run can simply be re-run.
 | `wind_forecast` (`wind`) | NP4-732-CD | vintage × target hour (48 h back, 7 days ahead) | posting month | ~85 MB |
 | `solar_forecast` (`solar`) | NP4-737-CD | vintage × target hour | posting month | small |
 | `actual_load` (`actual_load`) | NP6-345-CD | one per hour (8 weather zones + total) | delivery month | < 1 MB |
-| `weather_forecast` (`weather`) | IEM MOS archive (not ERCOT) | model × station × run × forecast time (GFS and NBM, 12 Texas airports, every 3 h out to 72 h) | run month (UTC) | ~2-3 MB |
+| `weather_forecast` (`weather`) | IEM MOS archive (not ERCOT) | model × station × run × forecast time (GFS and NBM, 12 Texas airports, every 3 h out to 72 h) | run month (UTC) | ~4.5 MB (raw files ~100 MB) |
 
 Every row has `interval_start_utc` / `interval_end_utc` (exact), `interval_start_cpt` /
 `interval_end_cpt` (local wall clock; on the fall-back day `dst_flag` tells the two 01:00s apart),
