@@ -117,6 +117,28 @@ class WeatherStore:
         t = self.downloaded.get(str(p.relative_to(self.dir)))
         return p.exists() and t is not None and t >= self.final_from(month)
 
+    def get(self, session, url, params, accept, what, retries=6):
+        """GET from IEM politely: MIN_GAP between requests, retries on dropped connections and
+        errors, a long pause on HTTP 429 ("too many requests"). `accept(response)` says whether
+        the answer is good. Raises RuntimeError if it never is."""
+        for attempt in range(retries + 1):
+            time.sleep(max(0.0, MIN_GAP - (time.time() - self._last)))
+            try:
+                r = session.get(url, params=params, timeout=120)
+                status, err = r.status_code, f"HTTP {r.status_code}: {r.text[:100]!r}"
+                if status == 200 and accept(r):
+                    self._last = time.time()
+                    return r
+            except (requests.RequestException, ValueError) as e:   # reset connection, bad JSON
+                status, err = None, repr(e)
+            if attempt == retries:
+                raise RuntimeError(f"IEM request failed for {what}: {err}")
+            if status == 429:                        # IEM's rate limit: back off for a while
+                time.sleep(SLOW_DOWN_WAIT * (attempt + 1))
+            else:
+                time.sleep(min(5 * 2 ** attempt, 120))
+            self._last = time.time()
+
     def fetch(self, model, station, month, session, retries=6):
         """Download one month for one station, unless we already hold its final version.
         Returns True if a file was downloaded. Safe to repeat (idempotent)."""
@@ -126,23 +148,8 @@ class WeatherStore:
         params = {"station": station, "model": model, "format": "csv",
                   "sts": f"{start:%Y-%m-%d}T00:00Z",
                   "ets": f"{next_month(start) - timedelta(days=1):%Y-%m-%d}T23:59Z"}
-        for attempt in range(retries + 1):
-            time.sleep(max(0.0, MIN_GAP - (time.time() - self._last)))
-            try:
-                r = session.get(URL, params=params, timeout=120)
-                status, err = r.status_code, f"HTTP {r.status_code}: {r.text[:100]!r}"
-                if status == 200 and r.text.startswith("runtime"):
-                    self._last = time.time()
-                    break
-            except requests.RequestException as e:   # IEM occasionally resets a connection
-                status, err = None, repr(e)
-            if attempt == retries:
-                raise RuntimeError(f"IEM download failed for {model} {station} {month}: {err}")
-            if status == 429:                        # IEM's rate limit: back off for a while
-                time.sleep(SLOW_DOWN_WAIT * (attempt + 1))
-            else:
-                time.sleep(min(5 * 2 ** attempt, 120))
-            self._last = time.time()
+        r = self.get(session, URL, params, lambda r: r.text.startswith("runtime"),
+                     f"{model} {station} {month}", retries)
         target = self.path(model, station, month)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".tmp")
@@ -155,6 +162,15 @@ class WeatherStore:
                                 "rows": r.text.count("\n") - 1,
                                 "downloaded_at_utc": now.isoformat(timespec="seconds")}) + "\n")
         return True
+
+    def needs_build(self, month, data_dir=None):
+        """True if a month has raw files and its cleaned table is missing or older than any of
+        them (e.g. a run downloaded files and then stopped before building)."""
+        raw = [p for md in MODELS for s in STATIONS if (p := self.path(md, s, month)).exists()]
+        if not raw:
+            return False
+        part = dataset.partition_path(DATASET, month, data_dir)
+        return not part.exists() or part.stat().st_mtime < max(p.stat().st_mtime for p in raw)
 
 
 # ---------------------------------------------------------------------- parsing
@@ -220,8 +236,8 @@ def check_runs(df, start, min_lead_h=48):
     """Every expected run present for every model and station (FLAG if not: an IEM/NOAA gap),
     and each run reaching at least min_lead_h ahead (needed for a day-ahead forecast)."""
     out, missing, short, empty = [], {}, {}, []
-    last = df.run_time_utc.max()
     for model in MODELS:
+        last = df[df.model == model].run_time_utc.max()   # per model: one may publish before the other
         for station in STATIONS:
             sel = df[(df.model == model) & (df.station == station)]
             if sel.empty:
@@ -253,30 +269,47 @@ def check_values(df):
                             fail_status="FLAG")
 
 
-def spot_check(session, df, n=4):
-    """Compare a few temperatures with IEM's separate JSON API (same source, different code path)."""
+def spot_check(session, df, store=None, n=4):
+    """Compare a few temperatures from the newest run with IEM's separate JSON API (same source,
+    different code path). A check that can't reach IEM gets "error" instead of counting as a mismatch."""
+    store = store or WeatherStore()
     results = []
-    picks = df[df.station.isin(["KIAH", "KDFW"])].drop_duplicates(["model", "station"]).head(n)
+    latest = df.groupby(["model", "station"]).run_time_utc.transform("max")
+    picks = df[df.station.isin(["KIAH", "KDFW"]) & (df.run_time_utc == latest)]
+    picks = picks.drop_duplicates(["model", "station"]).head(n)
     for r in picks.itertuples():
         run = r.run_time_utc.strftime("%Y-%m-%dT%H:%MZ")
+        res = {"interval": f"{r.model} {r.station} run {run}, valid {r.valid_time_utc:%Y-%m-%d %H:%M}Z (tmp)",
+               "ours": r.tmp_f}
         try:
-            j = session.get(SPOT_URL, params={"station": r.station, "model": r.model, "runtime": run}, timeout=60).json()
-            rows = {pd.Timestamp(x["ftime"], tz="UTC"): x.get("tmp") for x in j.get("data", [])}   # naive UTC
+            j = store.get(session, SPOT_URL, {"station": r.station, "model": r.model, "runtime": run},
+                          lambda resp: "data" in resp.json(), f"spot check {r.model} {r.station} {run}").json()
+            rows = {pd.Timestamp(x["ftime"], tz="UTC"): x.get("tmp") for x in j["data"]}   # naive UTC
             api = rows.get(r.valid_time_utc)
-        except Exception as e:
-            api = f"error {e!r}"[:60]
-        ok = api is not None and not isinstance(api, str) and float(api) == r.tmp_f
-        results.append({"interval": f"{r.model} {r.station} run {run}, valid {r.valid_time_utc:%Y-%m-%d %H:%M}Z (tmp)",
-                        "ours": r.tmp_f, "api": api, "ok": ok})
+            res.update(api=api, ok=api is not None and float(api) == r.tmp_f)
+        except RuntimeError as e:
+            res.update(api="could not reach IEM", ok=False, error=str(e)[:200])
+        results.append(res)
     return results
 
 
-def report(df, session=None, run_info=None, start=None):
+def report(df, session=None, run_info=None, start=None, failed_downloads=(), store=None):
     start = start or pd.Timestamp(START_DATE, tz="UTC")
-    checks = [validate.check_unique(df, KEY, "no duplicate forecasts")]
+    checks = [validate._result("all downloads succeeded", not failed_downloads,
+                               f"{len(failed_downloads)} failed: {list(failed_downloads)[:5]}" if failed_downloads
+                               else "no download errors")]
+    checks.append(validate.check_unique(df, KEY, "no duplicate forecasts"))
     checks += check_runs(df, start)
     checks.append(check_values(df))
-    spots = spot_check(session, df) if session is not None else None
+    spots = None
+    if session is not None:
+        spots = spot_check(session, df, store)
+        unreachable = [s for s in spots if "error" in s]
+        if unreachable:          # IEM didn't answer: worth a look, but not a data problem
+            checks.append(validate._result("spot checks could run", False,
+                                           f"{len(unreachable)} could not reach IEM: {unreachable[0]['error']}",
+                                           fail_status="FLAG"))
+        spots = [s for s in spots if "error" not in s]
     return validate.build_report(DATASET, df, checks, run_info, spots, time_col="run_time_utc")
 
 
@@ -297,17 +330,22 @@ def run(mode, data_dir=None, do_spot_check=True, log=print, start=START_DATE, se
     session = session or requests.Session()
     store = WeatherStore(data_dir)
     months = months_between(start, datetime.now(timezone.utc).date())
+    failed = []
     if mode in ("backfill", "update"):
-        changed = []
         for m in months:
-            n = sum(store.fetch(md, s, m, session) for md in MODELS for s in STATIONS)
+            n = 0
+            for md in MODELS:
+                for s in STATIONS:
+                    try:
+                        n += store.fetch(md, s, m, session)
+                    except RuntimeError as e:      # keep going; the report lists it as a FAIL
+                        failed.append(f"{md} {s} {m}")
+                        log(f"  ERROR: {e}")
             if n:
-                changed.append(m)
                 log(f"{DATASET} {m}: downloaded {n} files")
-        # also months downloaded earlier but never built (e.g. an earlier run stopped part-way)
-        unbuilt = [m for m in months if not dataset.partition_path(DATASET, m, data_dir).exists()
-                   and any(store.path(md, s, m).exists() for md in MODELS for s in STATIONS)]
-        months = sorted(set(changed) | set(unbuilt))
+        # build every month whose raw files are newer than its table (this run's downloads,
+        # and any left unbuilt by an earlier run that stopped part-way)
+        months = [m for m in months if store.needs_build(m, data_dir)]
     elif mode != "rebuild":
         raise ValueError(f"unknown mode {mode!r}")
     for m in months:
@@ -315,6 +353,8 @@ def run(mode, data_dir=None, do_spot_check=True, log=print, start=START_DATE, se
         if not df.empty:
             log(f"{DATASET} {m}: {len(df):,} rows -> {dataset.write_month(df, DATASET, m, data_dir)}")
     run_info = {"mode": mode, "months_rebuilt": months}
-    rep = report(load(data_dir), session if do_spot_check else None, run_info, start=pd.Timestamp(start, tz="UTC"))
+    df = load(data_dir) if dataset.has_data(DATASET, data_dir) else pd.DataFrame(columns=ORDER)
+    rep = report(df, session if do_spot_check else None, run_info, start=pd.Timestamp(start, tz="UTC"),
+                 failed_downloads=failed, store=store)
     log(f"data-quality report: {validate.write_report(rep, DATASET, data_dir)}")
     return rep

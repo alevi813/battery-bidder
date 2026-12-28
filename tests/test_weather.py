@@ -151,3 +151,69 @@ def test_months_downloaded_by_a_stopped_run_are_built_later(tmp_path):
             store.fetch(model, station, "2026-01", FakeIEM())
     weather.run("update", tmp_path, start=date(2026, 1, 1), session=FakeIEM(), do_spot_check=False, log=lambda *a: None)
     assert weather.dataset.partition_path(weather.DATASET, "2026-01", tmp_path).exists()
+
+
+def test_stale_month_is_rebuilt(tmp_path):
+    """A month whose raw files are newer than its table is rebuilt, even with nothing new to download
+    (e.g. a run re-downloaded a finished month, then stopped before building it)."""
+    import os
+    kw = dict(start=date(2026, 1, 1), session=FakeIEM(), do_spot_check=False, log=lambda *a: None)
+    weather.run("backfill", tmp_path, **kw)
+    part = weather.dataset.partition_path(weather.DATASET, "2026-01", tmp_path)
+    old = part.stat().st_mtime - 100
+    os.utime(part, (old, old))                       # table now older than the raw files
+    rep = weather.run("update", tmp_path, **kw)
+    assert "2026-01" in rep["run"]["months_rebuilt"] and part.stat().st_mtime > old
+    rep = weather.run("update", tmp_path, **kw)
+    assert "2026-01" not in rep["run"]["months_rebuilt"]   # up to date: not rebuilt again
+
+
+def test_failed_download_is_reported_and_run_continues(tmp_path):
+    class BrokenForKDFW(FakeIEM):
+        def get(self, url, params=None, timeout=None):
+            if params["station"] == "KDFW" and params["sts"].startswith("2026-02"):
+                raise weather.requests.ConnectionError("reset by peer")
+            return super().get(url, params, timeout)
+
+    rep = weather.run("backfill", tmp_path, start=date(2026, 1, 1), session=BrokenForKDFW(),
+                      do_spot_check=False, log=lambda *a: None)
+    status = {c["check"]: c for c in rep["checks"]}
+    assert status["all downloads succeeded"]["status"] == "FAIL" and "KDFW 2026-02" in status["all downloads succeeded"]["detail"]
+    assert not rep["ok"]
+    for m in ("2026-01", "2026-02", "2026-03"):            # the other files were still downloaded and built
+        assert weather.dataset.partition_path(weather.DATASET, m, tmp_path).exists()
+
+
+class FakeIEMWithJSON(FakeIEM):
+    """Also answers the JSON API used by the spot checks (optionally failing it)."""
+
+    def __init__(self, json_fails=False, **kw):
+        super().__init__(**kw)
+        self.json_fails, self.spot_runs = json_fails, []
+
+    def get(self, url, params=None, timeout=None):
+        if url != weather.SPOT_URL:
+            return super().get(url, params, timeout)
+        if self.json_fails:
+            raise weather.requests.ConnectionError("reset by peer")
+        self.spot_runs.append(params["runtime"])
+        run = pd.Timestamp(params["runtime"])
+        df = weather.parse_file(fake_csv(params["model"], params["station"], run, run), params["model"], params["station"])
+        data = [{"ftime": f"{v:%Y-%m-%d %H:%M}", "tmp": t} for v, t in zip(df.valid_time_utc, df.tmp_f)]
+        return NS(status_code=200, text="{}", json=lambda: {"data": data})
+
+
+def test_spot_checks_use_the_newest_run(tmp_path):
+    iem = FakeIEMWithJSON()
+    rep = weather.run("backfill", tmp_path, start=date(2026, 1, 1), session=iem, log=lambda *a: None)
+    newest = weather.load(tmp_path).run_time_utc.max().strftime("%Y-%m-%dT%H:%MZ")
+    assert iem.spot_runs and all(r >= newest[:10] for r in iem.spot_runs)
+    assert {c["check"]: c["status"] for c in rep["checks"]}["spot checks vs API query endpoint"] == "PASS"
+
+
+def test_unreachable_spot_checks_flag_not_fail(tmp_path):
+    rep = weather.run("backfill", tmp_path, start=date(2026, 1, 1), session=FakeIEMWithJSON(json_fails=True),
+                      log=lambda *a: None)
+    status = {c["check"]: c["status"] for c in rep["checks"]}
+    assert status["spot checks could run"] == "FLAG"
+    assert rep["ok"]                                       # IEM being unreachable isn't a data problem
