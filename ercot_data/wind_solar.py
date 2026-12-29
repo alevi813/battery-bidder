@@ -47,9 +47,10 @@ def impossible_dst_rows(meta):
     """Rows flagged DSTFlag=Y that can't be the repeated hour (only hour ending 02 on a fall-back
     day repeats). In the 2017 wind and solar files posted in the week before 2017-11-05, the last
     hour of the 7-day forecast appears twice as hour ending 01 of 2017-11-05, once flagged N and
-    once Y (checked: every other fall-back day 2018-2025 is fine, as are the other reports). Which
-    hour ERCOT meant by the Y copy is unclear, so it is dropped rather than guessed; it is a
-    7-days-ahead value, so day-ahead analysis doesn't need it."""
+    once Y. Solar files posted early on 2022-11-06 (24 of them) also flag hour ending 01 as Y, with
+    labels that vary between postings; those are night hours with zero solar output. Every other
+    fall-back day 2017-2025 is fine, as are the other reports. Which hour ERCOT meant is unclear,
+    so these rows are dropped rather than guessed; other postings cover the same hours."""
     fall_back = meta.delivery_date.map(lambda d: expected_intervals(d, 60) == 25)
     return meta.dst_flag & ~((meta.delivery_hour == 2) & fall_back)
 
