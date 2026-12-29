@@ -68,6 +68,10 @@ What to expect in the older data (checked on sample files from 2017, 2019 and 20
 - All six ERCOT reports have the same layout. Wind and solar files called actual output
   `ACTUAL_...` instead of `..._GEN`; the parser renames it. Solar's `system_wide_hsl` column
   only exists in recent files (empty before).
+- In the wind and solar files posted the week before 2017-11-05 (fall back), the last forecast hour
+  appears twice as hour ending 01, the second copy wrongly flagged DST=Y. That copy is dropped
+  (see `impossible_dst_rows` in `wind_solar.py`). Solar files posted early on 2022-11-06 have
+  the same wrong flag on night hours (zero output); also dropped. Other fall-back days are fine.
 - The load forecast had 6 models in 2017 (A3, A6, E, E1, E2, E3), 7 from about 2019 (+M) and
   8 now (+X). Exactly one is in use per target hour throughout.
 - Weather: GFS forecasts cover the whole period; NBM ones start on 2018-11-07.
