@@ -114,3 +114,18 @@ def test_old_column_names_are_renamed(tmp_path):
     df = SOLAR.load(tmp_path)
     assert list(df.system_wide_gen) == [2100.5, 21000.5]
     assert pd.isna(df.system_wide_hsl.iloc[0]) and df.system_wide_hsl.iloc[1] == 23500
+
+
+def test_impossible_dst_rows_are_dropped():
+    """2017 wind/solar files posted the week before 2017-11-05 end with hour 01 of that day twice,
+    the second copy flagged Y: that copy is dropped, the real repeated hour (02, Y) is kept."""
+    text = ("DELIVERY_DATE,HOUR_ENDING,ACTUAL_SYSTEM_WIDE,COP_HSL_SYSTEM_WIDE,STWPF_SYSTEM_WIDE,WGRPP_SYSTEM_WIDE,DSTFlag\n"
+            "11/04/2017,24,,9900,10800,9200,N\n"
+            "11/05/2017,01,,9927.8,10896.1,9278.7,N\n"
+            "11/05/2017,01,,9900,10619.6,9002.4,Y\n")
+    df = WIND.parse_file(text, {"docId": 1, "published_at_utc": "2017-10-29T07:31:00+00:00"})
+    assert len(df) == 2 and not df.dst_flag.any()
+    WIND.clean([df])                                  # converts to UTC without raising
+    ok = ("DELIVERY_DATE,HOUR_ENDING,ACTUAL_SYSTEM_WIDE,COP_HSL_SYSTEM_WIDE,STWPF_SYSTEM_WIDE,WGRPP_SYSTEM_WIDE,DSTFlag\n"
+          "11/05/2017,02,5,9900,10800,9200,N\n11/05/2017,02,6,9900,10800,9200,Y\n")
+    assert list(WIND.parse_file(ok, {"docId": 2, "published_at_utc": "2017-11-05T09:31:00+00:00"}).dst_flag) == [False, True]
