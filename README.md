@@ -72,6 +72,11 @@ What to expect in the older data (checked on sample files from 2017, 2019 and 20
   appears twice as hour ending 01, the second copy wrongly flagged DST=Y. That copy is dropped
   (see `impossible_dst_rows` in `wind_solar.py`). Solar files posted early on 2022-11-06 have
   the same wrong flag on night hours (zero output); also dropped. Other fall-back days are fine.
+- Solar postings from 2022-06-30 15:55 to 2022-07-01 15:55 list every hour 4 times with different
+  values and no label; those 26 postings are dropped. IEM's 2017 weather archive repeats some runs
+  row for row; the copies are dropped.
+- Known never-published data: actual load for operating day 2025-12-04, a few RT price intervals
+  (see `KNOWN_GAPS_UTC`), and wind/solar actuals next to clock changes. These are FLAGs, not FAILs.
 - The load forecast had 6 models in 2017 (A3, A6, E, E1, E2, E3), 7 from about 2019 (+M) and
   8 now (+X). Exactly one is in use per target hour throughout.
 - Weather: GFS forecasts cover the whole period; NBM ones start on 2018-11-07.

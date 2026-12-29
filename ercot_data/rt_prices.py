@@ -48,7 +48,11 @@ KEY = ["settlement_point", "delivery_date", "delivery_hour", "delivery_interval"
 # (checked 2026-12-04). All are Thursdays, three at 15:30-15:45 CPT, which suggests a regular
 # system window, but that's my guess, not a documented ERCOT fact. We leave them missing (no
 # made-up values); validation reports them as FLAG and FAILs only on gaps not listed here.
-KNOWN_GAPS_UTC = ["2026-01-08 21:30", "2026-06-04 20:30", "2026-07-09 20:30"]
+KNOWN_GAPS_UTC = ["2026-01-08 21:30", "2026-06-04 20:30", "2026-07-09 20:30",
+                  # found in the 2017+ history; no archive file (incl. late retries) and no API rows (2026-12-29):
+                  "2023-04-13 20:45", "2023-04-13 21:00",   # another Thursday afternoon, 15:45-16:15 CDT
+                  "2025-12-05 05:45",                       # last interval before RTC+B go-live (23:45 CST)
+                  "2026-12-28 08:45", "2026-12-28 09:00"]   # 02:45-03:15 CST; may still arrive as a late retry
 
 
 # ---------------------------------------------------------------------- parse

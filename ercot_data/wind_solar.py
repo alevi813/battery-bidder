@@ -98,6 +98,12 @@ class RenewableReport:
         df = pd.concat(frames, ignore_index=True)
         df["published_at"] = pd.to_datetime(df.published_at, utc=True)
         df = add_interval_times(df, 60)
+        # Drop whole postings in which an hour appears more than once. Seen in 26 solar postings
+        # (2022-06-30 15:55 to 2022-07-01 15:55 CPT): every hour 4 times with different values and
+        # nothing saying which is which (perhaps regions; UNVERIFIED). Neighbouring postings cover
+        # the same hours; the gap shows up in the "hourly vintages" check.
+        repeated = df.duplicated(["published_at", "interval_start_utc"], keep=False)
+        df = df[~df.published_at.isin(df.loc[repeated, "published_at"].unique())]
         df["hours_ahead"] = (df.interval_end_utc - df.published_at).dt.total_seconds() / 3600
         first = ["published_at", "doc_id", "delivery_date", "delivery_hour", "dst_flag", "interval_start_utc",
                  "interval_end_utc", "interval_start_cpt", "interval_end_cpt", "hours_ahead"]

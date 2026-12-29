@@ -142,3 +142,15 @@ def test_missing_actual_on_clock_change_day_is_flagged_not_failed(tmp_path):
     ordinary = pd.Timestamp("2026-10-31 20:00", tz="UTC")              # inside the 48 h window
     df.loc[df.interval_start_utc == ordinary, "system_wide_gen"] = None
     assert SOLAR.check_actuals(df, start_date=date(2026, 10, 31))[0]["status"] == "FAIL"
+
+
+def test_postings_with_repeated_hours_are_dropped():
+    """Some 2022 solar postings list every hour 4 times with different values: the whole posting
+    is dropped, other postings are kept."""
+    head = "DELIVERY_DATE,HOUR_ENDING,ACTUAL_SYSTEM_WIDE,COP_HSL_SYSTEM_WIDE,STPPF_SYSTEM_WIDE,PVGRPP_SYSTEM_WIDE,DSTFlag\n"
+    bad = head + "".join(f"06/28/2022,16,{v},341.3,415,319.6,N\n" for v in (58.59, 695.89, 2172.93, 2743.02))
+    good = head + "06/28/2022,16,5670.4,7000,7200,5800,N\n06/28/2022,17,5500.1,7000,7100,5700,N\n"
+    frames = [SOLAR.parse_file(bad, {"docId": 1, "published_at_utc": "2022-06-30T20:55:00+00:00"}),
+              SOLAR.parse_file(good, {"docId": 2, "published_at_utc": "2022-07-01T22:55:00+00:00"})]
+    df = SOLAR.clean(frames)
+    assert list(df.doc_id.unique()) == [2] and len(df) == 2
