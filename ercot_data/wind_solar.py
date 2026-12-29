@@ -168,13 +168,19 @@ class RenewableReport:
         expected = pd.date_range(max(first, a.interval_start_utc.min()), a.interval_start_utc.max(), freq="60min")
         missing = expected.difference(pd.DatetimeIndex(a.interval_start_utc))
         known = missing.intersection(pd.DatetimeIndex(self.known_actual_gaps))
-        unexpected = missing.difference(known)
+        # ERCOT often leaves the actual blank for hours next to a clock change (e.g. hour ending 01
+        # on fall-back days 2017-2025, hour ending 02 on spring-forward days; checked in the files)
+        on_dst_day = pd.DatetimeIndex([t for t in missing if expected_intervals(t.tz_convert("America/Chicago").date(), 60) != 24])
+        unexpected = missing.difference(known).difference(on_dst_day)
         out = [validate._result("an actual value for every hour", unexpected.empty,
                                 f"{len(expected)} hours from {expected[0]} checked, {len(unexpected)} missing" +
                                 (f": {[str(t) for t in unexpected[:5]]}" if len(unexpected) else ""))]
         if len(known):
             out.append(validate._result("known source gaps (actual never published by ERCOT)", False,
                                         f"{len(known)} hours: {[str(t) for t in known]}", fail_status="FLAG"))
+        if len(on_dst_day):
+            out.append(validate._result("actual missing on clock-change days (ERCOT pattern)", False,
+                                        f"{len(on_dst_day)} hours: {[str(t) for t in on_dst_day]}", fail_status="FLAG"))
         return out
 
     def spot_check(self, client, src=None, data_dir=None):

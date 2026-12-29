@@ -129,3 +129,16 @@ def test_impossible_dst_rows_are_dropped():
     ok = ("DELIVERY_DATE,HOUR_ENDING,ACTUAL_SYSTEM_WIDE,COP_HSL_SYSTEM_WIDE,STWPF_SYSTEM_WIDE,WGRPP_SYSTEM_WIDE,DSTFlag\n"
           "11/05/2017,02,5,9900,10800,9200,N\n11/05/2017,02,6,9900,10800,9200,Y\n")
     assert list(WIND.parse_file(ok, {"docId": 2, "published_at_utc": "2017-11-05T09:31:00+00:00"}).dst_flag) == [False, True]
+
+
+def test_missing_actual_on_clock_change_day_is_flagged_not_failed(tmp_path):
+    """ERCOT often leaves the actual blank next to a clock change (e.g. hour ending 01 on fall-back
+    days 2017-2025): reported as a FLAG, while a missing hour on an ordinary day still FAILs."""
+    df = SOLAR.build_month(make_store(tmp_path, [datetime(2026, 11, 2, 10, 55)]), "2026-11")
+    he01 = pd.Timestamp("2026-11-01 05:00", tz="UTC")              # 00:00-01:00 CDT on fall-back day
+    df.loc[df.interval_start_utc == he01, "system_wide_gen"] = None
+    checks = SOLAR.check_actuals(df, start_date=date(2026, 10, 31))
+    assert [c["status"] for c in checks] == ["PASS", "FLAG"] and "clock-change" in checks[1]["check"]
+    ordinary = pd.Timestamp("2026-10-31 20:00", tz="UTC")              # inside the 48 h window
+    df.loc[df.interval_start_utc == ordinary, "system_wide_gen"] = None
+    assert SOLAR.check_actuals(df, start_date=date(2026, 10, 31))[0]["status"] == "FAIL"

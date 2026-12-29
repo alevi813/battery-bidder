@@ -28,6 +28,9 @@ from .timeutil import parse_date
 EMIL_ID = "NP6-345-CD"
 DATASET = "actual_load"
 KEY = ["delivery_date", "delivery_hour", "dst_flag"]
+# Hours ERCOT never published (no archive file, no rows in the query endpoint; checked 2026-12-29):
+# operating day 2025-12-04, the day before RTC+B go-live.
+KNOWN_GAPS_UTC = [str(t)[:16] for t in pd.date_range("2025-12-04 06:00", "2025-12-05 05:00", freq="60min")]
 ZONES = ["coast", "east", "far_west", "north", "north_c", "southern", "south_c", "west"]
 
 _parsed = {}       # (raw folder, docId) -> DataFrame; each file is parsed once per process
@@ -120,7 +123,7 @@ def spot_check(client, df, days=None):
 
 def report(df, client=None, run_info=None):
     checks = [validate.check_unique(df, ["interval_start_utc"])]
-    checks += validate.check_complete(df, 60)
+    checks += validate.check_complete(df, 60, known_gaps=KNOWN_GAPS_UTC)
     checks += [check_total(df), check_values(df)]
     checks += validate.check_publication(df, max_lag=timedelta(days=2))
     checks.append(validate.check_repostings(df))

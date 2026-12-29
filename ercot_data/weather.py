@@ -176,6 +176,9 @@ class WeatherStore:
 # ---------------------------------------------------------------------- parsing
 def parse_file(text, model, station, source_file=""):
     raw = pd.read_csv(io.StringIO(text), dtype=str, skipinitialspace=True)
+    # IEM's older archive returns some runs twice, row for row (e.g. KABI GFS 2017-07-10 18Z).
+    # Drop exact copies; copies with different values would still fail the duplicate check.
+    raw = raw.drop_duplicates()
     if raw.empty:
         return pd.DataFrame()
     df = pd.DataFrame({

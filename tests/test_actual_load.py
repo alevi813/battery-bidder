@@ -55,3 +55,11 @@ def test_repost_keeps_latest_and_total_check(tmp_path):
     row = df[df.delivery_hour == 5].iloc[0]
     assert row.total_mw == 20 and row.n_postings == 2
     assert actual_load.check_total(df)["status"] == "FAIL"        # 8 x 1 != 20
+
+
+def test_unpublished_day_before_go_live_is_a_known_gap(tmp_path, monkeypatch):
+    """ERCOT never published operating day 2025-12-04: FLAG, not FAIL (seen in the 2017+ history)."""
+    monkeypatch.setattr(actual_load, "START_DATE", date(2025, 12, 1))      # as with BATTERY_START_DATE
+    df = actual_load.build_month(make_store(tmp_path, ["2025-12-03", "2025-12-05", "2025-12-06"]), "2025-12")
+    checks = validate.check_complete(df, 60, start_date=date(2025, 12, 3), known_gaps=actual_load.KNOWN_GAPS_UTC)
+    assert [c["status"] for c in checks] == ["PASS", "FLAG", "PASS"]

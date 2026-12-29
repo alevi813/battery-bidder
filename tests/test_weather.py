@@ -223,3 +223,12 @@ def test_no_nbs_runs_expected_before_its_archive_starts():
     assert weather.expected_runs("NBS", pd.Timestamp("2017-07-01", tz="UTC"), pd.Timestamp("2018-11-06 23:00", tz="UTC")) == []
     assert len(weather.expected_runs("NBS", pd.Timestamp("2018-11-06", tz="UTC"), pd.Timestamp("2018-11-07 23:00", tz="UTC"))) == 4
     assert len(weather.expected_runs("GFS", pd.Timestamp("2017-07-01", tz="UTC"), pd.Timestamp("2017-07-01 23:00", tz="UTC"))) == 4
+
+
+def test_exact_duplicate_rows_from_iem_are_dropped():
+    """IEM's older archive repeats some runs row for row (seen: KABI GFS 2017-07-10 18Z)."""
+    text = fake_csv("GFS", "KABI", "2017-07-10T18:00Z", "2017-07-10T18:00Z")
+    lines = text.strip().split("\n")
+    doubled = "\n".join(lines + lines[1:]) + "\n"
+    df = weather.parse_file(doubled, "GFS", "KABI")
+    assert len(df) == len(lines) - 1 and df.duplicated(weather.KEY).sum() == 0
